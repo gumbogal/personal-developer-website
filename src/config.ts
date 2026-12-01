@@ -1,6 +1,6 @@
 export const config = {
   backgroundBubbles: {
-    count: 700, // Number of background bubbles to generate.
+    count: 400, // Number of background bubbles to generate.
     movement: {
       speedMin: 0.001, // Minimum speed of the background bubbles.
       speedMax: 0.006, // Maximum speed of the background bubbles.
@@ -16,13 +16,13 @@ export const config = {
       sizeMax: 0.5, // Maximum size of the background bubbles.
       depthPathMin: -8, // Farthest Z position in the depth-travel path.
       depthPathMax: 4.8, // Nearest Z position in the depth-travel path.
-      depthTravelChance: 0.35, // Chance that each bubble moves along the depth path.
+      depthTravelChance: 0, // Chance that each bubble moves along the depth path.
 
       pulseAmplitude: 0.009, // Amplitude of the pulsing effect for the background bubbles.
       pulseFrequency: 5 + Math.random() * 5.2, // Frequency of the pulsing effect for the background bubbles.
       pulsePhaseOffset: 1.2, // Phase offset for the pulsing effect of the background bubbles.
 
-      depthMin: -100, // Minimum depth (z-position) of the background bubbles.
+      depthMin: -2, // Minimum depth (z-position) of the background bubbles.
       depthMax: -2, // Maximum depth (z-position) of the background bubbles.
 
       spawnPadding: 1, // Distance outside the visible area background bubbles can spawn.

@@ -11,8 +11,6 @@ interface BackgroundBubbleState {
   velocity: THREE.Vector2;
   baseSize: number;
   drift: number;
-  impact: number;
-  impactDirection: THREE.Vector2;
   depthPhase: number;
   depthSpeed: number;
   depthProgress: number;
@@ -21,6 +19,9 @@ interface BackgroundBubbleState {
   impactPosition: THREE.Vector3;
   impactStrength: number;
   shaderUniforms: ReturnType<typeof createBackgroundBubbleShaderUniforms>;
+  shaderImpact: number;
+  shaderImpactTarget: number;
+  contactCompression: number;
 }
 
 interface ViewportBounds {
@@ -81,6 +82,7 @@ for (let index = 0; index < config.projectBubbles.count; index++) {
     projectBubbleOutlineMaterial,
   );
   projectBubbles.push(bubble);
+  bubble.mesh.visible = false; // TODO: Delete this line once finished with debugging background bubbles.
   scene.add(bubble.mesh);
 }
 
@@ -146,10 +148,10 @@ function addBackgroundBubbleDeformation(
       normalize(uImpactPosition)
     );
 
-    float impactFalloff = exp(-max(1.0 - impactDot, 0.0) * 8.0);
+    float impactFalloff = exp(-max(1.0 - impactDot, 0.0) * 2.0);
 
-    float impactDent = -uImpactStrength * impactFalloff * 0.4;
-    float impactBulge = uImpactStrength * impactFalloff * 0.12;
+    float impactDent = -uImpactStrength * impactFalloff * 0.8;
+    float impactBulge = uImpactStrength * impactFalloff * 0.3;
 
     transformed += normal * (impactDent + impactBulge);
   `,
@@ -282,8 +284,6 @@ for (let index = 0; index < config.backgroundBubbles.count; index++) {
     velocity: direction.multiplyScalar(speed),
     baseSize,
     drift,
-    impact: 0,
-    impactDirection: new THREE.Vector2(),
     depthPhase: Math.random() * Math.PI * 2,
     depthSpeed: depthSpeedMin + Math.random() * (depthSpeedMax - depthSpeedMin),
     depthProgress: travelsInDepth
@@ -296,6 +296,9 @@ for (let index = 0; index < config.backgroundBubbles.count; index++) {
     impactPosition: new THREE.Vector3(0, 0, 1),
     impactStrength: 0,
     shaderUniforms,
+    shaderImpact: 0,
+    shaderImpactTarget: 0,
+    contactCompression: 0,
   });
 
   scene.add(mesh);
@@ -428,20 +431,40 @@ function updateBackgroundBubbles(time: number, deltaTime: number): void {
     const stretch =
       THREE.MathUtils.clamp(speed / movement.speedMax, 0, 1) * 0.16;
 
-    state.impact *= Math.pow(0.96, deltaTime * 60);
-    state.shaderUniforms.uTime.value = time;
-    state.shaderUniforms.uImpactStrength.value = state.impact > 0.01 ? 1 : 0;
-    state.shaderUniforms.uImpactPosition.value.set(0, 0, 1);
-    const impactAmount = state.impact * 1.2;
-    const impactAngle = Math.atan2(
-      state.impactDirection.y,
-      state.impactDirection.x,
+    // Follow the current contact compression, recovering smoothly after separation.
+    state.shaderImpact = THREE.MathUtils.damp(
+      state.shaderImpact,
+      Math.min(state.contactCompression * 10, 1),
+      3,
+      deltaTime,
     );
-    const stretchX = 1 + stretch + impactAmount;
+
+    const depthT = THREE.MathUtils.clamp(
+      (mesh.position.z - appearance.depthPathMin) /
+        (appearance.depthPathMax - appearance.depthPathMin),
+      0,
+      1,
+    );
+
+    const depthColor = new THREE.Color().setHSL(depthT * 0.66, 1, 0.5);
+
+    const debugFill = mesh.children[0] as THREE.Mesh;
+    const debugOutline = mesh.children[1] as THREE.Mesh;
+
+    (debugFill.material as THREE.MeshBasicMaterial).color.copy(depthColor);
+    (debugOutline.material as THREE.MeshBasicMaterial).color.copy(depthColor);
+
+    state.shaderUniforms.uTime.value = time;
+    state.shaderUniforms.uImpactStrength.value = state.shaderImpact;
+    state.shaderUniforms.uImpactPosition.value
+      .copy(state.impactPosition)
+      .applyAxisAngle(new THREE.Vector3(0, 0, 1), -mesh.rotation.z);
+
+    const stretchX = 1 + stretch;
     const squashY = 1 / stretchX;
 
-    mesh.rotation.z =
-      state.impact > 0.01 ? impactAngle : Math.atan2(velocity.y, velocity.x);
+    mesh.rotation.z = Math.atan2(velocity.y, velocity.x);
+
     const visualSize = baseSize * pulse;
     mesh.scale.set(visualSize * stretchX, visualSize * squashY, visualSize);
 
@@ -484,6 +507,11 @@ function updateBackgroundBubbles(time: number, deltaTime: number): void {
 // Background collisions add a small impact squash and exchange velocity along
 // the collision axis. Unlike the foreground, bubbles are not pushed apart.
 function resolveBackgroundBubbleCollisions(): void {
+  // Clear previous contact measurements before checking this frame's collisions.
+  for (const state of backgroundBubbleStates) {
+    state.contactCompression = 0;
+  }
+
   for (
     let firstIndex = 0;
     firstIndex < backgroundBubbleStates.length;
@@ -526,34 +554,77 @@ function resolveBackgroundBubbleCollisions(): void {
 
       const overlap = minimumXYDistance - distance;
 
+      if (overlap > 0.01) {
+        console.log("Bubble overlap:", overlap.toFixed(3));
+      }
+
       // Separate overlapping bubbles so they don't remain stuck and repeatedly trigger collision impulses.
-      first.mesh.position.x -= (direction.x * overlap) / 2;
-      first.mesh.position.y -= (direction.y * overlap) / 2;
-      second.mesh.position.x += (direction.x * overlap) / 2;
-      second.mesh.position.y += (direction.y * overlap) / 2;
+      const separation = overlap * 0.05;
+
+      first.mesh.position.x -= direction.x * separation;
+      first.mesh.position.y -= direction.y * separation;
+      second.mesh.position.x += direction.x * separation;
+      second.mesh.position.y += direction.y * separation;
 
       const relativeVelocity = second.velocity.clone().sub(first.velocity);
       const speedAlongCollision = relativeVelocity.dot(direction);
 
-      if (speedAlongCollision >= 0) {
-        continue;
-      }
+      // Gradually repel bubbles while they remain compressed.
+      const springStrength = 0.00008;
+      const dampingStrength = 0.00002;
 
-      const impactStrength = Math.min(Math.abs(speedAlongCollision) * 20, 1);
-      first.impact = Math.max(first.impact, impactStrength);
-      second.impact = Math.max(second.impact, impactStrength);
-      first.shaderUniforms.uImpactStrength.value = impactStrength;
-      second.shaderUniforms.uImpactStrength.value = impactStrength;
-      first.impactPosition.set(-direction.x, -direction.y, 0.25).normalize();
-      second.impactPosition.set(-direction.x, -direction.y, 0.25).normalize();
-      first.impactDirection.copy(direction);
-      second.impactDirection.copy(direction).negate();
+      const repulsion =
+        overlap * springStrength - speedAlongCollision * dampingStrength;
 
-      const impulse = direction
-        .clone()
-        .multiplyScalar(speedAlongCollision * 0.95);
-      first.velocity.add(impulse);
-      second.velocity.sub(impulse);
+      const force = direction.clone().multiplyScalar(repulsion);
+
+      first.velocity.addScaledVector(force, -1);
+      second.velocity.addScaledVector(force, 1);
+
+      const compression = THREE.MathUtils.clamp(
+        overlap / minimumXYDistance,
+        0,
+        0.5,
+      );
+
+      first.contactCompression = Math.max(
+        first.contactCompression,
+        compression,
+      );
+
+      second.contactCompression = Math.max(
+        second.contactCompression,
+        compression,
+      );
+
+      // Convert the collision direction into each bubble's local coordinates.
+      const firstImpactDirection = new THREE.Vector3(
+        direction.x,
+        direction.y,
+        0.25,
+      );
+
+      const secondImpactDirection = new THREE.Vector3(
+        -direction.x,
+        -direction.y,
+        0.25,
+      );
+
+      first.impactPosition.copy(firstImpactDirection.normalize());
+      second.impactPosition.copy(secondImpactDirection.normalize());
+
+      // Update shader uniforms immediately.
+      first.shaderImpactTarget = Math.max(
+        first.shaderImpactTarget,
+        compression,
+      );
+      second.shaderImpactTarget = Math.max(
+        second.shaderImpactTarget,
+        compression,
+      );
+
+      first.shaderUniforms.uImpactPosition.value.copy(first.impactPosition);
+      second.shaderUniforms.uImpactPosition.value.copy(second.impactPosition);
     }
   }
 }
