@@ -23,9 +23,6 @@ const VOLUME_COMPLIANCE = 0;
 const SURFACE_TENSION_STRENGTH = 0.1;
 const DAMPING = 0.995;
 
-// Mesh detail 1 is a lighter starting point for multiple bubbles.
-const MESH_DETAIL = 1;
-
 export class SoftBodyBubble {
   mesh: THREE.Group;
   velocity: THREE.Vector3;
@@ -55,7 +52,7 @@ export class SoftBodyBubble {
     this.mesh = new THREE.Group();
 
     // Create an independent deformable surface for this bubble.
-    this.surfaceMesh = createSurfaceMesh(MESH_DETAIL);
+    this.surfaceMesh = createSurfaceMesh(config.projectBubbles.meshDetail);
     this.visualPositions = this.surfaceMesh.positions.slice();
     this.bubbleState = createBubbleState(this.surfaceMesh);
     this.edgeConstraints = createEdgeConstraints(this.surfaceMesh);
@@ -218,7 +215,6 @@ export class SoftBodyBubble {
   private updateSurfaceWaves(time: number): void {
     const appearance = config.projectBubbles.appearance;
 
-    const restPositions = this.surfaceMesh.restPositions;
     const positions = this.surfaceMesh.positions;
 
     const amplitude = appearance.waveAmplitude;
@@ -227,9 +223,9 @@ export class SoftBodyBubble {
     const phaseOffset = appearance.wavePhaseOffset;
 
     for (let i = 0; i < positions.length; i += 3) {
-      const x = restPositions[i];
-      const y = restPositions[i + 1];
-      const z = restPositions[i + 2];
+      const x = positions[i];
+      const y = positions[i + 1];
+      const z = positions[i + 2];
 
       // Combine several travelling waves from different directions.
       const waveA = Math.sin((x + y * 0.5) * frequency - time * speed);
@@ -251,9 +247,9 @@ export class SoftBodyBubble {
       this.visualPositions[i + 2] = positions[i + 2] * scale;
     }
 
-      this.positionAttribute.needsUpdate = true;
-      this.geometry.computeVertexNormals();
-      this.geometry.computeBoundingSphere();
+    this.positionAttribute.needsUpdate = true;
+    this.geometry.computeVertexNormals();
+    this.geometry.computeBoundingSphere();
   }
 
   /**
