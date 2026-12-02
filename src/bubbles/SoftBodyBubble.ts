@@ -200,6 +200,15 @@ export class SoftBodyBubble {
         vec3(1.0),
         fresnel * 0.35
         );
+
+        // Make the centre more transparent than the curved edges.
+        float edgeOpacity = smoothstep(0.05, 0.85, grazing);
+
+        diffuseColor.a *= mix(
+        0.3,
+        1.0,
+        edgeOpacity
+        );
     `,
       );
     };
