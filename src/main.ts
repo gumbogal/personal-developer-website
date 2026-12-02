@@ -3,7 +3,7 @@ import * as THREE from "three";
 import { BokehPass } from "three/addons/postprocessing/BokehPass.js";
 import { EffectComposer } from "three/addons/postprocessing/EffectComposer.js";
 import { RenderPass } from "three/addons/postprocessing/RenderPass.js";
-import { Bubble } from "./bubbles/Bubble";
+import { SoftBodyBubble } from "./bubbles/SoftBodyBubble";
 import { config } from "./config";
 
 interface BackgroundBubbleState {
@@ -57,7 +57,6 @@ composer.addPass(
 
 // Shared sphere geometry and foreground bubble materials.
 const geometry = new THREE.SphereGeometry(1, 32, 32);
-const backgroundBubbleGeometry = new THREE.SphereGeometry(1, 64, 64);
 
 const projectBubbleMaterial = new THREE.MeshBasicMaterial({
   color: 0xffffff,
@@ -67,22 +66,20 @@ const projectBubbleMaterial = new THREE.MeshBasicMaterial({
 
 const projectBubbleOutlineMaterial = new THREE.MeshBasicMaterial({
   color: 0xffffff,
-  wireframe: true,
   transparent: true,
-  opacity: config.projectBubbles.material.outlineOpacity,
+  opacity: 0,
 });
 
-// Foreground bubbles use the Bubble class for movement and collisions.
-const projectBubbles: Bubble[] = [];
+// Foreground bubbles use SoftBodyBubble for movement and physics.
+const projectBubbles: SoftBodyBubble[] = [];
 
 for (let index = 0; index < config.projectBubbles.count; index++) {
-  const bubble = new Bubble(
-    geometry,
+  const bubble = new SoftBodyBubble(
     projectBubbleMaterial,
     projectBubbleOutlineMaterial,
   );
+
   projectBubbles.push(bubble);
-  bubble.mesh.visible = false; // TODO: Delete this line once finished with debugging background bubbles.
   scene.add(bubble.mesh);
 }
 
@@ -120,6 +117,7 @@ function addBackgroundBubbleDeformation(
     shader.uniforms.uTime = uniforms.uTime;
     shader.uniforms.uImpactPosition = uniforms.uImpactPosition;
     shader.uniforms.uImpactStrength = uniforms.uImpactStrength;
+
     shader.vertexShader = shader.vertexShader.replace(
       "#include <common>",
       `
@@ -133,28 +131,28 @@ function addBackgroundBubbleDeformation(
     shader.vertexShader = shader.vertexShader.replace(
       "#include <begin_vertex>",
       `
-    #include <begin_vertex>
+        #include <begin_vertex>
 
-    float waveA = sin(position.x * 4.0 + uTime * 1.5);
-    float waveB = sin(position.y * 3.0 - uTime * 1.2);
-    float waveC = sin(position.z * 5.0 + uTime * 0.8);
+        float waveA = sin(position.x * 4.0 + uTime * 1.5);
+        float waveB = sin(position.y * 3.0 - uTime * 1.2);
+        float waveC = sin(position.z * 5.0 + uTime * 0.8);
 
-    float displacement = (waveA * waveB + waveC * 0.35) * 0.12;
+        float displacement = (waveA * waveB + waveC * 0.35) * 0.12;
 
-    transformed += normal * displacement;
+        transformed += normal * displacement;
 
-    float impactDot = dot(
-      normalize(position),
-      normalize(uImpactPosition)
-    );
+        float impactDot = dot(
+          normalize(position),
+          normalize(uImpactPosition)
+        );
 
-    float impactFalloff = exp(-max(1.0 - impactDot, 0.0) * 2.0);
+        float impactFalloff = exp(-max(1.0 - impactDot, 0.0) * 2.0);
 
-    float impactDent = -uImpactStrength * impactFalloff * 0.8;
-    float impactBulge = uImpactStrength * impactFalloff * 0.3;
+        float impactDent = -uImpactStrength * impactFalloff * 0.8;
+        float impactBulge = uImpactStrength * impactFalloff * 0.3;
 
-    transformed += normal * (impactDent + impactBulge);
-  `,
+        transformed += normal * (impactDent + impactBulge);
+      `,
     );
   };
 
@@ -225,6 +223,7 @@ for (let index = 0; index < config.backgroundBubbles.count; index++) {
   const mesh = new THREE.Group();
   const { sizeMin, sizeMax, depthTravelChance } =
     config.backgroundBubbles.appearance;
+
   const {
     driftMin,
     driftMax,
@@ -236,10 +235,12 @@ for (let index = 0; index < config.backgroundBubbles.count; index++) {
 
   const baseSize = sizeMin + Math.random() * (sizeMax - sizeMin);
   const drift = driftMin + Math.random() * (driftMax - driftMin);
+
   const direction = new THREE.Vector2(
     (Math.random() - 0.5) * 2,
     (Math.random() - 0.5) * 2,
   ).normalize();
+
   const speed = speedMin + Math.random() * (speedMax - speedMin);
 
   const fillMaterial = backgroundFillMaterial.clone();
@@ -255,6 +256,7 @@ for (let index = 0; index < config.backgroundBubbles.count; index++) {
     new THREE.Mesh(geometry, fillMaterial),
     new THREE.Mesh(geometry, outlineMaterial),
   );
+
   mesh.scale.setScalar(baseSize);
 
   const travelsInDepth = Math.random() < depthTravelChance;
@@ -301,13 +303,13 @@ for (let index = 0; index < config.backgroundBubbles.count; index++) {
     contactCompression: 0,
   });
 
-  scene.add(mesh);
+  // scene.add(mesh);
 }
 
 // Advance foreground bubbles and keep them inside the current viewport.
-function updateProjectBubbles(bounds: ViewportBounds): void {
+function updateProjectBubbles(bounds: ViewportBounds, deltaTime: number): void {
   for (const bubble of projectBubbles) {
-    bubble.update();
+    bubble.update(deltaTime);
 
     const radius = bubble.collisionRadius;
 
@@ -335,7 +337,10 @@ function updateProjectBubbles(bounds: ViewportBounds): void {
 
 // Separate overlapping foreground bubbles and exchange their velocity along
 // the collision direction when they are moving toward one another.
+
 function resolveProjectBubbleCollisions(): void {
+  const restitution = 0.7;
+
   for (let firstIndex = 0; firstIndex < projectBubbles.length; firstIndex++) {
     for (
       let secondIndex = firstIndex + 1;
@@ -344,39 +349,84 @@ function resolveProjectBubbleCollisions(): void {
     ) {
       const first = projectBubbles[firstIndex];
       const second = projectBubbles[secondIndex];
+
+      // Find the direction from the first bubble to the second.
       const direction = new THREE.Vector3().subVectors(
         second.mesh.position,
         first.mesh.position,
       );
-      const distance = direction.length();
-      const minimumDistance = first.collisionRadius + second.collisionRadius;
 
-      if (distance >= minimumDistance || distance === 0) {
+      const distance = direction.length();
+
+      if (distance < 0.0001) {
+        direction.set(1, 0, 0);
+      } else {
+        direction.divideScalar(distance);
+      }
+
+      // Measure both actual, potentially deformed surfaces.
+      const firstExtent = first.getSurfaceExtent(direction);
+      const secondExtent = second.getSurfaceExtent(direction.clone().negate());
+
+      const minimumDistance = firstExtent + secondExtent;
+
+      if (distance >= minimumDistance) {
         continue;
       }
 
-      direction.normalize();
-
+      // Calculate and correct the overlap.
       const overlap = minimumDistance - distance;
-      first.mesh.position.addScaledVector(direction, -overlap / 2);
-      second.mesh.position.addScaledVector(direction, overlap / 2);
+      const separation = overlap * 0.8;
 
+      first.mesh.position.addScaledVector(direction, -separation / 2);
+      second.mesh.position.addScaledVector(direction, separation / 2);
+
+      // Calculate relative velocity along the collision direction.
       const relativeVelocity = second.velocity.clone().sub(first.velocity);
       const speedAlongCollision = relativeVelocity.dot(direction);
 
-      if (speedAlongCollision >= 0) {
-        continue;
+      if (speedAlongCollision < 0) {
+        const impulseStrength = (-(1 + restitution) * speedAlongCollision) / 2;
+
+        const impulse = direction.clone().multiplyScalar(impulseStrength);
+
+        first.velocity.sub(impulse);
+        second.velocity.add(impulse);
+
+        // Deform both bubbles at their contact points.
+        const impactStrength = Math.min(Math.abs(speedAlongCollision) * 20, 1);
+
+        const impactDirection = new THREE.Vector2(direction.x, direction.y);
+
+        first.applyImpact(impactDirection, impactStrength);
+        second.applyImpact(impactDirection.clone().negate(), impactStrength);
       }
+    }
+  }
+}
 
-      const impulse = direction.clone().multiplyScalar(speedAlongCollision);
-      first.velocity.add(impulse);
-      second.velocity.sub(impulse);
+function constrainProjectBubblesToViewport(bounds: ViewportBounds): void {
+  for (const bubble of projectBubbles) {
+    const radius = bubble.collisionRadius;
 
-      const impactStrength = Math.min(Math.abs(speedAlongCollision) * 20, 1);
-      const impactDirection = new THREE.Vector2(direction.x, direction.y);
+    if (bubble.mesh.position.x > bounds.x - radius) {
+      bubble.mesh.position.x = bounds.x - radius;
+      bubble.velocity.x = -Math.abs(bubble.velocity.x);
+    }
 
-      first.applyImpact(impactDirection, impactStrength);
-      second.applyImpact(impactDirection.clone().negate(), impactStrength);
+    if (bubble.mesh.position.x < -bounds.x + radius) {
+      bubble.mesh.position.x = -bounds.x + radius;
+      bubble.velocity.x = Math.abs(bubble.velocity.x);
+    }
+
+    if (bubble.mesh.position.y > bounds.y - radius) {
+      bubble.mesh.position.y = bounds.y - radius;
+      bubble.velocity.y = -Math.abs(bubble.velocity.y);
+    }
+
+    if (bubble.mesh.position.y < -bounds.y + radius) {
+      bubble.mesh.position.y = -bounds.y + radius;
+      bubble.velocity.y = Math.abs(bubble.velocity.y);
     }
   }
 }
@@ -413,9 +463,11 @@ function updateBackgroundBubbles(time: number, deltaTime: number): void {
 
     const driftOffset =
       Math.sin(time * movement.driftFrequency + index) * state.drift;
+
     const frameScale = deltaTime * 60;
 
     mesh.position.x += (velocity.x + driftOffset) * frameScale;
+
     mesh.position.y +=
       (velocity.y +
         Math.cos(time * movement.driftFrequency + index) * state.drift) *
@@ -427,7 +479,9 @@ function updateBackgroundBubbles(time: number, deltaTime: number): void {
         time * appearance.pulseFrequency + index * appearance.pulsePhaseOffset,
       ) *
         appearance.pulseAmplitude;
+
     const speed = velocity.length();
+
     const stretch =
       THREE.MathUtils.clamp(speed / movement.speedMax, 0, 1) * 0.16;
 
@@ -456,6 +510,7 @@ function updateBackgroundBubbles(time: number, deltaTime: number): void {
 
     state.shaderUniforms.uTime.value = time;
     state.shaderUniforms.uImpactStrength.value = state.shaderImpact;
+
     state.shaderUniforms.uImpactPosition.value
       .copy(state.impactPosition)
       .applyAxisAngle(new THREE.Vector3(0, 0, 1), -mesh.rotation.z);
@@ -466,13 +521,13 @@ function updateBackgroundBubbles(time: number, deltaTime: number): void {
     mesh.rotation.z = Math.atan2(velocity.y, velocity.x);
 
     const visualSize = baseSize * pulse;
+
     mesh.scale.set(visualSize * stretchX, visualSize * squashY, visualSize);
 
     // Fade bubbles as they approach the foreground project layer.
     const opacityMultiplier =
       1 - THREE.MathUtils.smoothstep(mesh.position.z, fadeStartZ, fadeEndZ);
 
-    // Fade both the fill and outline together.
     const fill = mesh.children[0] as THREE.Mesh;
     const outline = mesh.children[1] as THREE.Mesh;
 
@@ -484,6 +539,7 @@ function updateBackgroundBubbles(time: number, deltaTime: number): void {
 
     const bounds = getViewportBounds(mesh.position.z);
     const margin = Math.max(mesh.scale.x, appearance.spawnPadding);
+
     const hasLeftViewport =
       mesh.position.x > bounds.x + margin ||
       mesh.position.x < -bounds.x - margin ||
@@ -493,12 +549,15 @@ function updateBackgroundBubbles(time: number, deltaTime: number): void {
     if (hasLeftViewport) {
       const previousZ = mesh.position.z;
       const direction = spawnBackgroundBubble(mesh);
+
       if (!state.travelsInDepth) {
         mesh.position.z = previousZ;
       }
+
       const respawnSpeed =
         movement.speedMin +
         Math.random() * (movement.speedMax - movement.speedMin);
+
       velocity.copy(direction).multiplyScalar(respawnSpeed);
     }
   }
@@ -524,6 +583,7 @@ function resolveBackgroundBubbleCollisions(): void {
     ) {
       const first = backgroundBubbleStates[firstIndex];
       const second = backgroundBubbleStates[secondIndex];
+
       const direction = new THREE.Vector2(
         second.mesh.position.x - first.mesh.position.x,
         second.mesh.position.y - first.mesh.position.y,
@@ -563,6 +623,7 @@ function resolveBackgroundBubbleCollisions(): void {
 
       first.mesh.position.x -= direction.x * separation;
       first.mesh.position.y -= direction.y * separation;
+
       second.mesh.position.x += direction.x * separation;
       second.mesh.position.y += direction.y * separation;
 
@@ -597,7 +658,6 @@ function resolveBackgroundBubbleCollisions(): void {
         compression,
       );
 
-      // Convert the collision direction into each bubble's local coordinates.
       const firstImpactDirection = new THREE.Vector3(
         direction.x,
         direction.y,
@@ -613,11 +673,11 @@ function resolveBackgroundBubbleCollisions(): void {
       first.impactPosition.copy(firstImpactDirection.normalize());
       second.impactPosition.copy(secondImpactDirection.normalize());
 
-      // Update shader uniforms immediately.
       first.shaderImpactTarget = Math.max(
         first.shaderImpactTarget,
         compression,
       );
+
       second.shaderImpactTarget = Math.max(
         second.shaderImpactTarget,
         compression,
@@ -643,10 +703,11 @@ function animate(timestamp: number = performance.now()): void {
 
   previousFrameTime = timestamp;
 
-  updateProjectBubbles(bounds);
+  updateProjectBubbles(bounds, deltaTime);
   resolveProjectBubbleCollisions();
-  updateBackgroundBubbles(time, deltaTime);
-  resolveBackgroundBubbleCollisions();
+  constrainProjectBubblesToViewport(bounds);
+  // updateBackgroundBubbles(time, deltaTime);
+  // resolveBackgroundBubbleCollisions();
 
   composer.render();
   requestAnimationFrame(animate);

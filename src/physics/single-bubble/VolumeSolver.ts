@@ -1,7 +1,6 @@
 import type { SurfaceMesh } from "./SurfaceMesh";
 import { measureBubble } from "./BubbleGeometry";
 import { calculateVolumeGradient } from "./PressureSolver";
-import type { BubbleState } from "./BubbleState";
 
 export interface VolumeConstraint {
   restVolume: number;
