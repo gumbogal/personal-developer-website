@@ -45,10 +45,7 @@ export class SoftBodyBubble {
 
   private shaderUniforms: { uTime: THREE.IUniform<number> } | null = null;
 
-  constructor(
-    material: THREE.MeshPhysicalMaterial,
-    outlineMaterial: THREE.Material,
-  ) {
+  constructor(material: THREE.MeshPhysicalMaterial) {
     this.mesh = new THREE.Group();
 
     // Create an independent deformable surface for this bubble.
@@ -214,25 +211,13 @@ export class SoftBodyBubble {
     };
 
     const fill = new THREE.Mesh(this.geometry, fillMaterial);
-    const outline = new THREE.Mesh(this.geometry, outlineMaterial.clone());
 
-    const glowMaterial = new THREE.MeshBasicMaterial({
-      color: 0xffffff,
-      transparent: true,
-      opacity: config.projectBubbles.glow.opacity,
-      side: THREE.BackSide,
-    });
-
-    const glow = new THREE.Mesh(this.geometry, glowMaterial);
-    glow.scale.setScalar(config.projectBubbles.glow.scale);
-
-    this.mesh.add(fill, outline, glow);
+    this.mesh.add(fill);
 
     // Assign a random configured colour.
     const colors = config.projectBubbles.colors;
     const color = colors[Math.floor(Math.random() * colors.length)];
     (fill.material as THREE.MeshPhysicalMaterial).color.setHex(color);
-    glowMaterial.color.setHex(color);
 
     // Assign a random configured size.
     this.baseScale =
