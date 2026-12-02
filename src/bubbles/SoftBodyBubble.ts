@@ -84,87 +84,123 @@ export class SoftBodyBubble {
       shader.vertexShader = shader.vertexShader.replace(
         "#include <common>",
         `
-      #include <common>
+        #include <common>
 
-      varying vec3 vBubblePosition;
-      varying vec3 vBubbleNormal;
-    `,
+        varying vec3 vBubblePosition;
+        varying vec3 vBubbleNormal;
+        `,
       );
 
       shader.vertexShader = shader.vertexShader.replace(
         "#include <begin_vertex>",
         `
-      #include <begin_vertex>
+        #include <begin_vertex>
 
-      vBubblePosition = position;
-      vBubbleNormal = normalize(normalMatrix * normal);
-    `,
+        vBubblePosition = position;
+        vBubbleNormal = normalize(normalMatrix * normal);
+        `,
       );
-
       shader.fragmentShader = shader.fragmentShader.replace(
         "#include <common>",
         `
-      #include <common>
+        #include <common>
 
-      uniform float uTime;
+        uniform float uTime;
 
-      varying vec3 vBubblePosition;
-      varying vec3 vBubbleNormal;
+        varying vec3 vBubblePosition;
+        varying vec3 vBubbleNormal;
+
+        // Pseudo-random value for each point in 3D space.
+        float hash31(vec3 p) {
+        p = fract(p * 0.1031);
+        p += dot(p, p.yzx + 33.33);
+        return fract((p.x + p.y) * p.z);
+        }
+
+        // Smooth interpolated 3D value noise.
+        float noise3D(vec3 p) {
+        vec3 i = floor(p);
+        vec3 f = fract(p);
+
+        f = f * f * (3.0 - 2.0 * f);
+
+        float n000 = hash31(i);
+        float n100 = hash31(i + vec3(1.0, 0.0, 0.0));
+        float n010 = hash31(i + vec3(0.0, 1.0, 0.0));
+        float n110 = hash31(i + vec3(1.0, 1.0, 0.0));
+        float n001 = hash31(i + vec3(0.0, 0.0, 1.0));
+        float n101 = hash31(i + vec3(1.0, 0.0, 1.0));
+        float n011 = hash31(i + vec3(0.0, 1.0, 1.0));
+        float n111 = hash31(i + vec3(1.0, 1.0, 1.0));
+
+        float x00 = mix(n000, n100, f.x);
+        float x10 = mix(n010, n110, f.x);
+        float x01 = mix(n001, n101, f.x);
+        float x11 = mix(n011, n111, f.x);
+
+        return mix(
+            mix(x00, x10, f.y),
+            mix(x01, x11, f.y),
+            f.z
+        );
+        }
     `,
       );
 
       shader.fragmentShader = shader.fragmentShader.replace(
         "#include <color_fragment>",
         `
-    #include <color_fragment>
+        #include <color_fragment>
 
-    // Surface angle relative to the camera.
-    float facing = abs(dot(
-      normalize(vBubbleNormal),
-      vec3(0.0, 0.0, 1.0)
-    ));
+        // Surface angle relative to the camera.
+        float facing = abs(dot(
+        normalize(vBubbleNormal),
+        vec3(0.0, 0.0, 1.0)
+        ));
 
-    float grazing = 1.0 - facing;
+        float grazing = 1.0 - facing;
 
-    // Slowly varying film thickness.
-    float thickness = 0.5 + 0.5 * sin(
-      vBubblePosition.x * 3.0
-      + vBubblePosition.y * 4.0
-      + vBubblePosition.z * 2.0
-      + uTime * 0.25
-    );
+        // Slowly varying film thickness.
+        float thickness = noise3D(
+        vBubblePosition * 3.0
+        + vec3(
+            uTime * 0.08,
+            uTime * 0.05,
+            uTime * 0.03
+        )
+        );
 
-    // Approximate thin-film interference.
-    float phase = (
-      grazing * 2.5
-      + thickness * 0.8
-      + uTime * 0.08
-    ) * 6.28318;
+        // Approximate thin-film interference.
+        float phase = (
+        grazing * 2.5
+        + thickness * 0.8
+        + uTime * 0.08
+        ) * 6.28318;
 
-    vec3 iridescence = 0.5 + 0.5 * cos(
-      phase + vec3(0.0, 2.094, 4.188)
-    );
+        vec3 iridescence = 0.5 + 0.5 * cos(
+        phase + vec3(0.0, 2.094, 4.188)
+        );
 
-    // Keep the rainbow colours soft rather than neon.
-    float filmStrength = (
-      0.08 + grazing * 0.32
-    ) * (0.65 + thickness * 0.35);
+        // Keep the rainbow colours soft rather than neon.
+        float filmStrength = (
+        0.08 + grazing * 0.32
+        ) * (0.65 + thickness * 0.35);
 
-    diffuseColor.rgb = mix(
-      diffuseColor.rgb,
-      iridescence,
-      filmStrength
-    );
+        diffuseColor.rgb = mix(
+        diffuseColor.rgb,
+        iridescence,
+        filmStrength
+        );
 
-    // Retain the existing glossy edge highlights.
-    float fresnel = pow(grazing, 2.0);
+        // Retain the existing glossy edge highlights.
+        float fresnel = pow(grazing, 2.0);
 
-    diffuseColor.rgb = mix(
-      diffuseColor.rgb,
-      vec3(1.0),
-      fresnel * 0.35
-    );
-  `,
+        diffuseColor.rgb = mix(
+        diffuseColor.rgb,
+        vec3(1.0),
+        fresnel * 0.35
+        );
+    `,
       );
     };
 
