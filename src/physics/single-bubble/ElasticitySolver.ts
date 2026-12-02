@@ -4,8 +4,12 @@ export interface EdgeConstraint {
   a: number;
   b: number;
   restLength: number;
+  lambda: number;
 }
 
+/**
+ * Creates one distance constraint for every unique mesh edge.
+ */
 export function createEdgeConstraints(mesh: SurfaceMesh): EdgeConstraint[] {
   const constraints: EdgeConstraint[] = [];
   const edges = new Set<string>();
@@ -33,6 +37,7 @@ export function createEdgeConstraints(mesh: SurfaceMesh): EdgeConstraint[] {
         a,
         b,
         restLength: Math.sqrt(dx * dx + dy * dy + dz * dz),
+        lambda: 0,
       });
     }
   }
@@ -41,19 +46,32 @@ export function createEdgeConstraints(mesh: SurfaceMesh): EdgeConstraint[] {
 }
 
 /**
- * Applies one pass of edge-length corrections.
+ * Resets accumulated XPBD corrections before a new physics step.
+ */
+export function resetEdgeConstraintLambdas(
+  constraints: EdgeConstraint[],
+): void {
+  for (const constraint of constraints) {
+    constraint.lambda = 0;
+  }
+}
+
+/**
+ * Solves edge-length constraints using XPBD.
  *
- * stiffness:
- * 0 = no resistance
- * 1 = fully restores the original edge lengths
+ * compliance:
+ * 0 = rigid edges
+ * Higher values = softer edges
  */
 export function solveEdgeConstraints(
   mesh: SurfaceMesh,
   constraints: EdgeConstraint[],
-  stiffness: number,
+  deltaTime: number,
+  compliance: number,
 ): void {
   const positions = mesh.positions;
-  const correction = Math.max(0, Math.min(1, stiffness));
+
+  const alpha = Math.max(0, compliance) / (deltaTime * deltaTime);
 
   for (const edge of constraints) {
     const a = edge.a * 3;
@@ -67,19 +85,26 @@ export function solveEdgeConstraints(
 
     if (distance < 1e-8) continue;
 
-    const difference = (distance - edge.restLength) / distance;
-    const amount = difference * correction * 0.5;
+    // How far the edge is from its original length.
+    const constraintError = distance - edge.restLength;
 
-    const cx = dx * amount;
-    const cy = dy * amount;
-    const cz = dz * amount;
+    // XPBD correction.
+    const deltaLambda = (-constraintError - alpha * edge.lambda) / (2 + alpha);
 
-    positions[a] += cx;
-    positions[a + 1] += cy;
-    positions[a + 2] += cz;
+    edge.lambda += deltaLambda;
 
-    positions[b] -= cx;
-    positions[b + 1] -= cy;
-    positions[b + 2] -= cz;
+    // Direction from vertex A to vertex B.
+    const nx = dx / distance;
+    const ny = dy / distance;
+    const nz = dz / distance;
+
+    // Move both vertices towards satisfying the constraint.
+    positions[a] -= nx * deltaLambda;
+    positions[a + 1] -= ny * deltaLambda;
+    positions[a + 2] -= nz * deltaLambda;
+
+    positions[b] += nx * deltaLambda;
+    positions[b + 1] += ny * deltaLambda;
+    positions[b + 2] += nz * deltaLambda;
   }
 }

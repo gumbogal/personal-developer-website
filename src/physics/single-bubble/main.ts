@@ -4,9 +4,11 @@ import { createBubbleState } from "./BubbleState";
 import { createSurfaceMesh } from "./SurfaceMesh";
 import {
   createEdgeConstraints,
+  resetEdgeConstraintLambdas,
   solveEdgeConstraints,
 } from "./ElasticitySolver";
 import { solveVolumeConstraint } from "./VolumeSolver";
+import { measureBubble } from "./BubbleGeometry";
 
 async function initialise() {
   const renderer = new THREE.WebGPURenderer({
@@ -33,14 +35,47 @@ async function initialise() {
     edgeConstraints: edgeConstraints.length,
   });
 
-  // Give a small section of the bubble an initial impulse.
+  // Push a small patch of the bubble inward.
   for (let i = 0; i < surfaceMesh.positions.length; i += 3) {
     const x = surfaceMesh.positions[i];
     const y = surfaceMesh.positions[i + 1];
+    const z = surfaceMesh.positions[i + 2];
 
-    if (x > 0.65 && y > 0.1) {
-      bubbleState.velocities[i] += 0.65;
+    // Select a small patch on the front-right side.
+    if (x > 0.55 && y > 0.1 && z > 0.4) {
+      const length = Math.sqrt(x * x + y * y + z * z);
+
+      if (length > 0) {
+        const impulse = 2.0;
+
+        bubbleState.velocities[i] -= (x / length) * impulse;
+        bubbleState.velocities[i + 1] -= (y / length) * impulse;
+        bubbleState.velocities[i + 2] -= (z / length) * impulse;
+      }
     }
+  }
+
+  // Remove overall movement while preserving local deformation.
+  const vertexCount = surfaceMesh.positions.length / 3;
+
+  let averageX = 0;
+  let averageY = 0;
+  let averageZ = 0;
+
+  for (let i = 0; i < bubbleState.velocities.length; i += 3) {
+    averageX += bubbleState.velocities[i];
+    averageY += bubbleState.velocities[i + 1];
+    averageZ += bubbleState.velocities[i + 2];
+  }
+
+  averageX /= vertexCount;
+  averageY /= vertexCount;
+  averageZ /= vertexCount;
+
+  for (let i = 0; i < bubbleState.velocities.length; i += 3) {
+    bubbleState.velocities[i] -= averageX;
+    bubbleState.velocities[i + 1] -= averageY;
+    bubbleState.velocities[i + 2] -= averageZ;
   }
 
   // Camera.
@@ -105,9 +140,9 @@ async function initialise() {
   // Physics settings.
   const fixedTimeStep = 1 / 120;
   const solverIterations = 5;
-  const edgeStiffness = 0.08;
+  const edgeCompliance = 1e-4;
   const volumeStiffness = 0.8;
-  const damping = 0.995;
+  const damping = 0.98;
 
   const previousPositions = new Float32Array(surfaceMesh.positions.length);
 
@@ -122,9 +157,17 @@ async function initialise() {
       surfaceMesh.positions[i] += bubbleState.velocities[i] * fixedTimeStep;
     }
 
+    // Reset XPBD accumulators for this physics step.
+    resetEdgeConstraintLambdas(edgeConstraints);
+
     // Resolve elasticity and volume constraints.
     for (let i = 0; i < solverIterations; i++) {
-      solveEdgeConstraints(surfaceMesh, edgeConstraints, edgeStiffness);
+      solveEdgeConstraints(
+        surfaceMesh,
+        edgeConstraints,
+        fixedTimeStep,
+        edgeCompliance,
+      );
 
       solveVolumeConstraint(
         surfaceMesh,
@@ -140,6 +183,50 @@ async function initialise() {
 
       bubbleState.velocities[i] *= damping;
     }
+
+    // Measure deformation relative to the bubble's centre.
+    let averageX = 0;
+    let averageY = 0;
+    let averageZ = 0;
+
+    for (let i = 0; i < surfaceMesh.positions.length; i += 3) {
+      averageX += surfaceMesh.positions[i];
+      averageY += surfaceMesh.positions[i + 1];
+      averageZ += surfaceMesh.positions[i + 2];
+    }
+
+    averageX /= vertexCount;
+    averageY /= vertexCount;
+    averageZ /= vertexCount;
+
+    let maximumDeformation = 0;
+
+    for (let i = 0; i < surfaceMesh.positions.length; i += 3) {
+      const dx =
+        surfaceMesh.positions[i] - averageX - surfaceMesh.restPositions[i];
+
+      const dy =
+        surfaceMesh.positions[i + 1] -
+        averageY -
+        surfaceMesh.restPositions[i + 1];
+
+      const dz =
+        surfaceMesh.positions[i + 2] -
+        averageZ -
+        surfaceMesh.restPositions[i + 2];
+
+      const displacement = Math.sqrt(dx * dx + dy * dy + dz * dz);
+
+      maximumDeformation = Math.max(maximumDeformation, displacement);
+    }
+
+    // Measure enclosed volume.
+    const currentVolume = measureBubble(surfaceMesh, true).volume;
+
+    console.log({
+      deformation: maximumDeformation,
+      volumeDifference: currentVolume - bubbleState.restVolume,
+    });
   }
 
   function updateWireframe() {
