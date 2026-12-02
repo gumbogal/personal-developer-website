@@ -435,9 +435,20 @@ function resolveProjectBubbleCollisions(): void {
       if (speedAlongCollision < 0) {
         const impulseStrength = (-(1 + restitution) * speedAlongCollision) / 2;
         const impulse = direction.clone().multiplyScalar(impulseStrength);
+        const impactStrength = THREE.MathUtils.clamp(
+          Math.abs(speedAlongCollision) * 12,
+          0.025,
+          0.12,
+        );
 
         first.velocity.sub(impulse);
         second.velocity.add(impulse);
+
+        first.applyImpact(contactDirection, impactStrength);
+        second.applyImpact(
+          contactDirection.clone().negate(),
+          impactStrength,
+        );
       }
     }
   }

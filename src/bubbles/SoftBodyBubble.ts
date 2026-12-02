@@ -22,6 +22,9 @@ const EDGE_COMPLIANCE = 1e-3;
 const VOLUME_COMPLIANCE = 0;
 const SURFACE_TENSION_STRENGTH = 0.1;
 const DAMPING = 0.995;
+const IMPACT_RECOVERY_RATE = 0.45;
+const IMPACT_RESPONSE_RATE = 3.5;
+const IMPACT_DIRECTION_RATE = 3;
 
 export class SoftBodyBubble {
   mesh: THREE.Group;
@@ -40,6 +43,12 @@ export class SoftBodyBubble {
 
   private pulsePhase: number;
   private pulseFrequency: number;
+
+  private impactStrength = 0;
+  private impactTarget = 0;
+  private impactDirection = new THREE.Vector3(1, 0, 0);
+  private impactOrientation = new THREE.Quaternion();
+  private impactOrientationTarget = new THREE.Quaternion();
 
   private visualPositions: Float32Array;
   private smoothedPositions: Float32Array;
@@ -273,6 +282,11 @@ export class SoftBodyBubble {
     const frequency = appearance.waveFrequency;
     const speed = appearance.waveSpeed;
     const phaseOffset = appearance.wavePhaseOffset;
+    const squashScale = 1 - this.impactStrength;
+    const bulgeScale = 1 / Math.sqrt(squashScale);
+    const impactX = this.impactDirection.x;
+    const impactY = this.impactDirection.y;
+    const impactZ = this.impactDirection.z;
 
     const positions = this.surfaceMesh.positions;
     const restPositions = this.surfaceMesh.restPositions;
@@ -338,9 +352,21 @@ export class SoftBodyBubble {
       const wave = (waveA + waveB + waveC) / 3;
       const scale = 1 + wave * amplitude;
 
-      this.visualPositions[i] = x * scale;
-      this.visualPositions[i + 1] = y * scale;
-      this.visualPositions[i + 2] = z * scale;
+      const wavedX = x * scale;
+      const wavedY = y * scale;
+      const wavedZ = z * scale;
+      const impactProjection =
+        wavedX * impactX + wavedY * impactY + wavedZ * impactZ;
+
+      this.visualPositions[i] =
+        wavedX * bulgeScale +
+        impactX * impactProjection * (squashScale - bulgeScale);
+      this.visualPositions[i + 1] =
+        wavedY * bulgeScale +
+        impactY * impactProjection * (squashScale - bulgeScale);
+      this.visualPositions[i + 2] =
+        wavedZ * bulgeScale +
+        impactZ * impactProjection * (squashScale - bulgeScale);
     }
 
     this.positionAttribute.needsUpdate = true;
@@ -425,10 +451,49 @@ export class SoftBodyBubble {
     }
   }
 
+  applyImpact(direction: THREE.Vector2, strength: number): void {
+    const localDirection = new THREE.Vector3(
+      direction.x,
+      direction.y,
+      0,
+    )
+      .normalize()
+      .applyAxisAngle(
+        new THREE.Vector3(0, 0, 1),
+        -this.mesh.rotation.z,
+      );
+
+    if (strength >= this.impactTarget) {
+      this.impactOrientationTarget.setFromUnitVectors(
+        new THREE.Vector3(1, 0, 0),
+        localDirection,
+      );
+    }
+
+    this.impactTarget = Math.max(this.impactTarget, strength);
+  }
+
   /**
    * Advances movement and soft-body physics.
    */
   update(deltaTime = 1 / 60, time = 0): void {
+    const elapsed = Math.min(Math.max(deltaTime, 0), 0.05);
+
+    this.impactTarget *= Math.exp(-IMPACT_RECOVERY_RATE * elapsed);
+    this.impactStrength = THREE.MathUtils.damp(
+      this.impactStrength,
+      this.impactTarget,
+      IMPACT_RESPONSE_RATE,
+      elapsed,
+    );
+    this.impactOrientation.slerp(
+      this.impactOrientationTarget,
+      1 - Math.exp(-IMPACT_DIRECTION_RATE * elapsed),
+    );
+    this.impactDirection
+      .set(1, 0, 0)
+      .applyQuaternion(this.impactOrientation);
+
     this.updatePulse(time);
 
     if (this.shaderUniforms) {
