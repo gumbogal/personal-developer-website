@@ -1,6 +1,12 @@
 import * as THREE from "three/webgpu";
-import { createTetMesh } from "./TetMesh";
+
 import { createBubbleState } from "./BubbleState";
+import { createSurfaceMesh } from "./SurfaceMesh";
+import {
+  createEdgeConstraints,
+  solveEdgeConstraints,
+} from "./ElasticitySolver";
+import { solveVolumeConstraint } from "./VolumeSolver";
 
 async function initialise() {
   const renderer = new THREE.WebGPURenderer({
@@ -11,70 +17,33 @@ async function initialise() {
   renderer.setSize(window.innerWidth, window.innerHeight);
 
   await renderer.init();
-
   document.body.appendChild(renderer.domElement);
 
   const scene = new THREE.Scene();
   scene.background = new THREE.Color(0x10141c);
 
-  const tetMesh = createTetMesh(2);
+  // Create the bubble.
+  const surfaceMesh = createSurfaceMesh(2);
+  const bubbleState = createBubbleState(surfaceMesh);
+  const edgeConstraints = createEdgeConstraints(surfaceMesh);
 
-  const bubbleState = createBubbleState(tetMesh);
-
-  console.log("Bubble rest measurements:", {
+  console.log("Bubble measurements:", {
     volume: bubbleState.restVolume,
     surfaceArea: bubbleState.restSurfaceArea,
-    velocityComponents: bubbleState.velocities.length,
+    edgeConstraints: edgeConstraints.length,
   });
 
-  let positive = 0;
-  let negative = 0;
-  let degenerate = 0;
+  // Give a small section of the bubble an initial impulse.
+  for (let i = 0; i < surfaceMesh.positions.length; i += 3) {
+    const x = surfaceMesh.positions[i];
+    const y = surfaceMesh.positions[i + 1];
 
-  const p = tetMesh.restPositions;
-
-  for (let i = 0; i < tetMesh.tetrahedra.length; i += 4) {
-    const centre = tetMesh.tetrahedra[i] * 3;
-    const a = tetMesh.tetrahedra[i + 1] * 3;
-    const b = tetMesh.tetrahedra[i + 2] * 3;
-    const c = tetMesh.tetrahedra[i + 3] * 3;
-
-    const ax = p[a] - p[centre];
-    const ay = p[a + 1] - p[centre + 1];
-    const az = p[a + 2] - p[centre + 2];
-
-    const bx = p[b] - p[centre];
-    const by = p[b + 1] - p[centre + 1];
-    const bz = p[b + 2] - p[centre + 2];
-
-    const cx = p[c] - p[centre];
-    const cy = p[c + 1] - p[centre + 1];
-    const cz = p[c + 2] - p[centre + 2];
-
-    const volume =
-      (ax * (by * cz - bz * cy) +
-        ay * (bz * cx - bx * cz) +
-        az * (bx * cy - by * cx)) /
-      6;
-
-    if (volume > 1e-8) {
-      positive++;
-    } else if (volume < -1e-8) {
-      negative++;
-    } else {
-      degenerate++;
+    if (x > 0.65 && y > 0.1) {
+      bubbleState.velocities[i] += 0.65;
     }
   }
 
-  console.log("Tetrahedral mesh diagnostics:", {
-    vertices: tetMesh.restPositions.length / 3,
-    tetrahedra: tetMesh.tetrahedra.length / 4,
-    surfaceTriangles: tetMesh.surfaceIndices.length / 3,
-    positive,
-    negative,
-    degenerate,
-  });
-
+  // Camera.
   const camera = new THREE.PerspectiveCamera(
     45,
     window.innerWidth / window.innerHeight,
@@ -84,14 +53,13 @@ async function initialise() {
 
   camera.position.set(0, 0, 5);
 
+  // Bubble geometry.
   const geometry = new THREE.BufferGeometry();
 
-  geometry.setAttribute(
-    "position",
-    new THREE.BufferAttribute(tetMesh.restPositions, 3),
-  );
+  const positionAttribute = new THREE.BufferAttribute(surfaceMesh.positions, 3);
 
-  geometry.setIndex(Array.from(tetMesh.surfaceIndices));
+  geometry.setAttribute("position", positionAttribute);
+  geometry.setIndex(Array.from(surfaceMesh.triangles));
   geometry.computeVertexNormals();
 
   const material = new THREE.MeshPhysicalMaterial({
@@ -107,29 +75,123 @@ async function initialise() {
   const bubble = new THREE.Mesh(geometry, material);
   scene.add(bubble);
 
+  // Create a wireframe that follows the deforming surface.
+  const wireframePositions = new Float32Array(edgeConstraints.length * 6);
+
+  const wireframeGeometry = new THREE.BufferGeometry();
+
+  const wireframeAttribute = new THREE.BufferAttribute(wireframePositions, 3);
+
+  wireframeGeometry.setAttribute("position", wireframeAttribute);
+
   const wireframe = new THREE.LineSegments(
-    new THREE.EdgesGeometry(geometry),
+    wireframeGeometry,
     new THREE.LineBasicMaterial({
       color: 0xffffff,
       transparent: true,
       opacity: 0.25,
     }),
   );
+
   scene.add(wireframe);
 
-  const ambientLight = new THREE.AmbientLight(0xffffff, 1);
-  scene.add(ambientLight);
+  // Lighting.
+  scene.add(new THREE.AmbientLight(0xffffff, 1));
 
   const directionalLight = new THREE.DirectionalLight(0xffffff, 3);
   directionalLight.position.set(3, 4, 5);
   scene.add(directionalLight);
 
-  function animate() {
+  // Physics settings.
+  const fixedTimeStep = 1 / 120;
+  const solverIterations = 5;
+  const edgeStiffness = 0.08;
+  const volumeStiffness = 0.8;
+  const damping = 0.995;
+
+  const previousPositions = new Float32Array(surfaceMesh.positions.length);
+
+  let accumulator = 0;
+  let previousFrameTime = 0;
+
+  function updatePhysics() {
+    previousPositions.set(surfaceMesh.positions);
+
+    // Move vertices according to their velocities.
+    for (let i = 0; i < surfaceMesh.positions.length; i++) {
+      surfaceMesh.positions[i] += bubbleState.velocities[i] * fixedTimeStep;
+    }
+
+    // Resolve elasticity and volume constraints.
+    for (let i = 0; i < solverIterations; i++) {
+      solveEdgeConstraints(surfaceMesh, edgeConstraints, edgeStiffness);
+
+      solveVolumeConstraint(
+        surfaceMesh,
+        bubbleState.restVolume,
+        volumeStiffness,
+      );
+    }
+
+    // Recalculate velocities after positional corrections.
+    for (let i = 0; i < surfaceMesh.positions.length; i++) {
+      bubbleState.velocities[i] =
+        (surfaceMesh.positions[i] - previousPositions[i]) / fixedTimeStep;
+
+      bubbleState.velocities[i] *= damping;
+    }
+  }
+
+  function updateWireframe() {
+    const positions = surfaceMesh.positions;
+
+    for (let i = 0; i < edgeConstraints.length; i++) {
+      const edge = edgeConstraints[i];
+
+      const a = edge.a * 3;
+      const b = edge.b * 3;
+      const target = i * 6;
+
+      wireframePositions[target] = positions[a];
+      wireframePositions[target + 1] = positions[a + 1];
+      wireframePositions[target + 2] = positions[a + 2];
+
+      wireframePositions[target + 3] = positions[b];
+      wireframePositions[target + 4] = positions[b + 1];
+      wireframePositions[target + 5] = positions[b + 2];
+    }
+
+    wireframeAttribute.needsUpdate = true;
+  }
+
+  // Animation loop.
+  function animate(time: number) {
+    if (previousFrameTime === 0) {
+      previousFrameTime = time;
+    }
+
+    const frameDelta = Math.min((time - previousFrameTime) / 1000, 0.05);
+
+    previousFrameTime = time;
+    accumulator += frameDelta;
+
+    while (accumulator >= fixedTimeStep) {
+      updatePhysics();
+      accumulator -= fixedTimeStep;
+    }
+
+    // Update the visible geometry.
+    positionAttribute.needsUpdate = true;
+    geometry.computeVertexNormals();
+
+    updateWireframe();
+
     renderer.render(scene, camera);
   }
 
   renderer.setAnimationLoop(animate);
 
+  // Window resizing.
   window.addEventListener("resize", () => {
     camera.aspect = window.innerWidth / window.innerHeight;
     camera.updateProjectionMatrix();

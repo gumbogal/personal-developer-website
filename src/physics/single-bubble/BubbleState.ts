@@ -1,8 +1,8 @@
-import type { TetMeshData } from "./TetMesh";
+import type { SurfaceMesh } from "./SurfaceMesh";
 import { measureBubble } from "./BubbleGeometry";
 
 export interface BubbleState {
-  mesh: TetMeshData;
+  mesh: SurfaceMesh;
 
   /** Velocity of each vertex, stored as x, y, z triples. */
   velocities: Float32Array;
@@ -14,7 +14,7 @@ export interface BubbleState {
   restSurfaceArea: number;
 }
 
-export function createBubbleState(mesh: TetMeshData): BubbleState {
+export function createBubbleState(mesh: SurfaceMesh): BubbleState {
   const measurements = measureBubble(mesh);
 
   return {

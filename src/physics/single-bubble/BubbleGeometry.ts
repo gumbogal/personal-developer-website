@@ -1,69 +1,71 @@
-import type { TetMeshData } from "./TetMesh";
+import type { SurfaceMesh } from "./SurfaceMesh";
 
 export interface BubbleMeasurements {
   volume: number;
   surfaceArea: number;
 }
 
-export function measureBubble(mesh: TetMeshData): BubbleMeasurements {
-  const positions = mesh.restPositions;
-  const tetrahedra = mesh.tetrahedra;
-  const surfaceIndices = mesh.surfaceIndices;
+export function measureBubble(
+  mesh: SurfaceMesh,
+  useCurrentPositions = false,
+): BubbleMeasurements {
+  const positions = useCurrentPositions ? mesh.positions : mesh.restPositions;
+
+  const triangles = mesh.triangles;
 
   let volume = 0;
   let surfaceArea = 0;
 
-  // Calculate enclosed volume from the tetrahedra.
-  for (let i = 0; i < tetrahedra.length; i += 4) {
-    const a = tetrahedra[i] * 3;
-    const b = tetrahedra[i + 1] * 3;
-    const c = tetrahedra[i + 2] * 3;
-    const d = tetrahedra[i + 3] * 3;
+  for (let i = 0; i < triangles.length; i += 3) {
+    const a = triangles[i] * 3;
+    const b = triangles[i + 1] * 3;
+    const c = triangles[i + 2] * 3;
 
-    const abx = positions[b] - positions[a];
-    const aby = positions[b + 1] - positions[a + 1];
-    const abz = positions[b + 2] - positions[a + 2];
+    const ax = positions[a];
+    const ay = positions[a + 1];
+    const az = positions[a + 2];
 
-    const acx = positions[c] - positions[a];
-    const acy = positions[c + 1] - positions[a + 1];
-    const acz = positions[c + 2] - positions[a + 2];
+    const bx = positions[b];
+    const by = positions[b + 1];
+    const bz = positions[b + 2];
 
-    const adx = positions[d] - positions[a];
-    const ady = positions[d + 1] - positions[a + 1];
-    const adz = positions[d + 2] - positions[a + 2];
+    const cx = positions[c];
+    const cy = positions[c + 1];
+    const cz = positions[c + 2];
 
-    const determinant =
-      abx * (acy * adz - acz * ady) +
-      aby * (acz * adx - acx * adz) +
-      abz * (acx * ady - acy * adx);
+    // Calculate signed volume contributed by this triangle.
+    volume +=
+      (ax * (by * cz - bz * cy) +
+        ay * (bz * cx - bx * cz) +
+        az * (bx * cy - by * cx)) /
+      6;
 
-    volume += determinant / 6;
-  }
+    // Calculate the triangle's surface area.
+    const abx = bx - ax;
+    const aby = by - ay;
+    const abz = bz - az;
 
-  // Calculate outer surface area from its triangles.
-  for (let i = 0; i < surfaceIndices.length; i += 3) {
-    const a = surfaceIndices[i] * 3;
-    const b = surfaceIndices[i + 1] * 3;
-    const c = surfaceIndices[i + 2] * 3;
-
-    const abx = positions[b] - positions[a];
-    const aby = positions[b + 1] - positions[a + 1];
-    const abz = positions[b + 2] - positions[a + 2];
-
-    const acx = positions[c] - positions[a];
-    const acy = positions[c + 1] - positions[a + 1];
-    const acz = positions[c + 2] - positions[a + 2];
+    const acx = cx - ax;
+    const acy = cy - ay;
+    const acz = cz - az;
 
     const crossX = aby * acz - abz * acy;
     const crossY = abz * acx - abx * acz;
     const crossZ = abx * acy - aby * acx;
 
-    const doubleArea = Math.sqrt(
-      crossX * crossX + crossY * crossY + crossZ * crossZ,
-    );
-
-    surfaceArea += doubleArea / 2;
+    surfaceArea +=
+      0.5 * Math.sqrt(crossX * crossX + crossY * crossY + crossZ * crossZ);
   }
 
-  return { volume, surfaceArea };
+  return {
+    volume: Math.abs(volume),
+    surfaceArea,
+  };
+}
+
+export function calculateSurfaceArea(
+  mesh: SurfaceMesh,
+  useCurrentPositions = false,
+): number {
+  return measureBubble(mesh, useCurrentPositions).surfaceArea;
 }
