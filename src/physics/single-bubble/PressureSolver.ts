@@ -1,3 +1,4 @@
+import type { SurfaceMesh } from "./SurfaceMesh";
 import type { BubbleState } from "./BubbleState";
 import { measureBubble } from "./BubbleGeometry";
 
@@ -5,9 +6,7 @@ export interface PressureSettings {
   stiffness: number;
 }
 
-export function calculateVolumeGradient(
-  mesh: BubbleState["mesh"],
-): Float32Array {
+export function calculateVolumeGradient(mesh: SurfaceMesh): Float32Array {
   const positions = mesh.positions;
   const surfaceIndices = mesh.triangles;
   const gradient = new Float32Array(positions.length);
