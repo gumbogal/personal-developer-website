@@ -116,33 +116,55 @@ export class SoftBodyBubble {
       shader.fragmentShader = shader.fragmentShader.replace(
         "#include <color_fragment>",
         `
-      #include <color_fragment>
+    #include <color_fragment>
 
-      // Edge highlights, giving the bubble a rounded, glossy appearance.
-      float fresnel = pow(
-        1.0 - abs(dot(
-          normalize(vBubbleNormal),
-          vec3(0.0, 0.0, 1.0)
-        )),
-        2.0
-      );
+    // Surface angle relative to the camera.
+    float facing = abs(dot(
+      normalize(vBubbleNormal),
+      vec3(0.0, 0.0, 1.0)
+    ));
 
-      // Slowly shifting pearlescent colour variation.
-      float pearlescence = 0.5 + 0.5 * sin(
-        (vBubblePosition.x
-        + vBubblePosition.y * 0.7
-        + vBubblePosition.z * 0.4) * 8.0
-        + uTime * 0.8
-      );
+    float grazing = 1.0 - facing;
 
-      float highlight = fresnel * 0.45 + pearlescence * 0.08;
+    // Slowly varying film thickness.
+    float thickness = 0.5 + 0.5 * sin(
+      vBubblePosition.x * 3.0
+      + vBubblePosition.y * 4.0
+      + vBubblePosition.z * 2.0
+      + uTime * 0.25
+    );
 
-      diffuseColor.rgb = mix(
-        diffuseColor.rgb,
-        vec3(1.0),
-        clamp(highlight, 0.0, 0.55)
-      );
-    `,
+    // Approximate thin-film interference.
+    float phase = (
+      grazing * 2.5
+      + thickness * 0.8
+      + uTime * 0.08
+    ) * 6.28318;
+
+    vec3 iridescence = 0.5 + 0.5 * cos(
+      phase + vec3(0.0, 2.094, 4.188)
+    );
+
+    // Keep the rainbow colours soft rather than neon.
+    float filmStrength = (
+      0.08 + grazing * 0.32
+    ) * (0.65 + thickness * 0.35);
+
+    diffuseColor.rgb = mix(
+      diffuseColor.rgb,
+      iridescence,
+      filmStrength
+    );
+
+    // Retain the existing glossy edge highlights.
+    float fresnel = pow(grazing, 2.0);
+
+    diffuseColor.rgb = mix(
+      diffuseColor.rgb,
+      vec3(1.0),
+      fresnel * 0.35
+    );
+  `,
       );
     };
 
