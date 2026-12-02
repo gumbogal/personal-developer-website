@@ -306,40 +306,68 @@ for (let index = 0; index < config.backgroundBubbles.count; index++) {
   // scene.add(mesh);
 }
 
-// Advance foreground bubbles and keep them inside the current viewport.
-function updateProjectBubbles(bounds: ViewportBounds, deltaTime: number): void {
+// Advance foreground bubbles.
+function updateProjectBubbles(deltaTime: number): void {
   for (const bubble of projectBubbles) {
     bubble.update(deltaTime);
+  }
+}
 
-    const radius = bubble.collisionRadius;
+// Gently damp bubbles as they approach the viewport boundaries.
+function guideProjectBubblesAwayFromEdges(
+  bounds: ViewportBounds,
+  deltaTime: number,
+): void {
+  const influenceDistance = 0.8;
+  const dampingStrength = 2.0;
 
-    if (bubble.mesh.position.x > bounds.x - radius) {
-      bubble.mesh.position.x = bounds.x - radius;
-      bubble.velocity.x = -Math.abs(bubble.velocity.x);
+  const influence = (distance: number): number => {
+    const proximity = THREE.MathUtils.clamp(
+      1 - distance / influenceDistance,
+      0,
+      1,
+    );
+
+    return proximity * proximity;
+  };
+
+  for (const bubble of projectBubbles) {
+    const position = bubble.mesh.position;
+
+    const rightExtent = bubble.getSurfaceExtent(new THREE.Vector3(1, 0, 0));
+    const leftExtent = bubble.getSurfaceExtent(new THREE.Vector3(-1, 0, 0));
+    const topExtent = bubble.getSurfaceExtent(new THREE.Vector3(0, 1, 0));
+    const bottomExtent = bubble.getSurfaceExtent(new THREE.Vector3(0, -1));
+
+    const rightDistance = bounds.x - (position.x + rightExtent);
+    const leftDistance = bounds.x + (position.x - leftExtent);
+    const topDistance = bounds.y - (position.y + topExtent);
+    const bottomDistance = bounds.y + (position.y - bottomExtent);
+
+    const damping = Math.exp(-dampingStrength * deltaTime);
+
+    if (bubble.velocity.x > 0) {
+      bubble.velocity.x *= Math.pow(damping, influence(rightDistance));
     }
 
-    if (bubble.mesh.position.x < -bounds.x + radius) {
-      bubble.mesh.position.x = -bounds.x + radius;
-      bubble.velocity.x = Math.abs(bubble.velocity.x);
+    if (bubble.velocity.x < 0) {
+      bubble.velocity.x *= Math.pow(damping, influence(leftDistance));
     }
 
-    if (bubble.mesh.position.y > bounds.y - radius) {
-      bubble.mesh.position.y = bounds.y - radius;
-      bubble.velocity.y = -Math.abs(bubble.velocity.y);
+    if (bubble.velocity.y > 0) {
+      bubble.velocity.y *= Math.pow(damping, influence(topDistance));
     }
 
-    if (bubble.mesh.position.y < -bounds.y + radius) {
-      bubble.mesh.position.y = -bounds.y + radius;
-      bubble.velocity.y = Math.abs(bubble.velocity.y);
+    if (bubble.velocity.y < 0) {
+      bubble.velocity.y *= Math.pow(damping, influence(bottomDistance));
     }
   }
 }
 
 // Separate overlapping foreground bubbles and exchange their velocity along
 // the collision direction when they are moving toward one another.
-
-function resolveProjectBubbleCollisions(): void {
-  const restitution = 0.7;
+function resolveProjectBubbleCollisions(deltaTime: number): void {
+  const restitution = 0.05;
 
   for (let firstIndex = 0; firstIndex < projectBubbles.length; firstIndex++) {
     for (
@@ -350,7 +378,6 @@ function resolveProjectBubbleCollisions(): void {
       const first = projectBubbles[firstIndex];
       const second = projectBubbles[secondIndex];
 
-      // Find the direction from the first bubble to the second.
       const direction = new THREE.Vector3().subVectors(
         second.mesh.position,
         first.mesh.position,
@@ -364,7 +391,6 @@ function resolveProjectBubbleCollisions(): void {
         direction.divideScalar(distance);
       }
 
-      // Measure both actual, potentially deformed surfaces.
       const firstExtent = first.getSurfaceExtent(direction);
       const secondExtent = second.getSurfaceExtent(direction.clone().negate());
 
@@ -374,59 +400,94 @@ function resolveProjectBubbleCollisions(): void {
         continue;
       }
 
-      // Calculate and correct the overlap.
       const overlap = minimumDistance - distance;
-      const separation = overlap * 0.8;
+      const contactStrength = Math.min(overlap / minimumDistance, 1);
+
+      const impactDirection = new THREE.Vector2(direction.x, direction.y);
+
+      // first.applyContactPressure(impactDirection, contactStrength, deltaTime);
+
+      // second.applyContactPressure(
+      //   impactDirection.clone().negate(),
+      //   contactStrength,
+      //   deltaTime,
+      // );
+
+      const separation = overlap * 0.1;
 
       first.mesh.position.addScaledVector(direction, -separation / 2);
       second.mesh.position.addScaledVector(direction, separation / 2);
 
-      // Calculate relative velocity along the collision direction.
       const relativeVelocity = second.velocity.clone().sub(first.velocity);
       const speedAlongCollision = relativeVelocity.dot(direction);
 
       if (speedAlongCollision < 0) {
         const impulseStrength = (-(1 + restitution) * speedAlongCollision) / 2;
-
         const impulse = direction.clone().multiplyScalar(impulseStrength);
 
         first.velocity.sub(impulse);
         second.velocity.add(impulse);
 
-        // Deform both bubbles at their contact points.
         const impactStrength = Math.min(Math.abs(speedAlongCollision) * 20, 1);
 
-        const impactDirection = new THREE.Vector2(direction.x, direction.y);
+        const collisionImpactDirection = new THREE.Vector2(
+          direction.x,
+          direction.y,
+        );
 
-        first.applyImpact(impactDirection, impactStrength);
-        second.applyImpact(impactDirection.clone().negate(), impactStrength);
+        first.applyImpact(collisionImpactDirection, impactStrength);
+        second.applyImpact(
+          collisionImpactDirection.clone().negate(),
+          impactStrength,
+        );
       }
     }
   }
 }
 
+// Keep foreground bubbles inside the viewport without repeatedly reversing
+// bubbles that are already travelling away from a boundary.
 function constrainProjectBubblesToViewport(bounds: ViewportBounds): void {
+  const boundaryRestitution = 0.3;
+
   for (const bubble of projectBubbles) {
-    const radius = bubble.collisionRadius;
+    const rightExtent = bubble.getSurfaceExtent(new THREE.Vector3(1, 0, 0));
+    const leftExtent = bubble.getSurfaceExtent(new THREE.Vector3(-1, 0, 0));
+    const topExtent = bubble.getSurfaceExtent(new THREE.Vector3(0, 1, 0));
+    const bottomExtent = bubble.getSurfaceExtent(new THREE.Vector3(0, -1));
 
-    if (bubble.mesh.position.x > bounds.x - radius) {
-      bubble.mesh.position.x = bounds.x - radius;
-      bubble.velocity.x = -Math.abs(bubble.velocity.x);
+    const position = bubble.mesh.position;
+
+    if (position.x + rightExtent > bounds.x) {
+      position.x = bounds.x - rightExtent;
+
+      if (bubble.velocity.x > 0) {
+        bubble.velocity.x *= -boundaryRestitution;
+      }
     }
 
-    if (bubble.mesh.position.x < -bounds.x + radius) {
-      bubble.mesh.position.x = -bounds.x + radius;
-      bubble.velocity.x = Math.abs(bubble.velocity.x);
+    if (position.x - leftExtent < -bounds.x) {
+      position.x = -bounds.x + leftExtent;
+
+      if (bubble.velocity.x < 0) {
+        bubble.velocity.x *= -boundaryRestitution;
+      }
     }
 
-    if (bubble.mesh.position.y > bounds.y - radius) {
-      bubble.mesh.position.y = bounds.y - radius;
-      bubble.velocity.y = -Math.abs(bubble.velocity.y);
+    if (position.y + topExtent > bounds.y) {
+      position.y = bounds.y - topExtent;
+
+      if (bubble.velocity.y > 0) {
+        bubble.velocity.y *= -boundaryRestitution;
+      }
     }
 
-    if (bubble.mesh.position.y < -bounds.y + radius) {
-      bubble.mesh.position.y = -bounds.y + radius;
-      bubble.velocity.y = Math.abs(bubble.velocity.y);
+    if (position.y - bottomExtent < -bounds.y) {
+      position.y = -bounds.y + bottomExtent;
+
+      if (bubble.velocity.y < 0) {
+        bubble.velocity.y *= -boundaryRestitution;
+      }
     }
   }
 }
@@ -485,7 +546,6 @@ function updateBackgroundBubbles(time: number, deltaTime: number): void {
     const stretch =
       THREE.MathUtils.clamp(speed / movement.speedMax, 0, 1) * 0.16;
 
-    // Follow the current contact compression, recovering smoothly after separation.
     state.shaderImpact = THREE.MathUtils.damp(
       state.shaderImpact,
       Math.min(state.contactCompression * 10, 1),
@@ -524,7 +584,6 @@ function updateBackgroundBubbles(time: number, deltaTime: number): void {
 
     mesh.scale.set(visualSize * stretchX, visualSize * squashY, visualSize);
 
-    // Fade bubbles as they approach the foreground project layer.
     const opacityMultiplier =
       1 - THREE.MathUtils.smoothstep(mesh.position.z, fadeStartZ, fadeEndZ);
 
@@ -566,7 +625,6 @@ function updateBackgroundBubbles(time: number, deltaTime: number): void {
 // Background collisions add a small impact squash and exchange velocity along
 // the collision axis. Unlike the foreground, bubbles are not pushed apart.
 function resolveBackgroundBubbleCollisions(): void {
-  // Clear previous contact measurements before checking this frame's collisions.
   for (const state of backgroundBubbleStates) {
     state.contactCompression = 0;
   }
@@ -596,12 +654,10 @@ function resolveBackgroundBubbleCollisions(): void {
       const minimumDistance = first.baseSize + second.baseSize;
       const distance = direction.length();
 
-      // Don't collide if the bubbles are too far apart in depth.
       if (depthDistance >= minimumDistance || distance === 0) {
         continue;
       }
 
-      // Calculate the required separation in the X/Y plane.
       const minimumXYDistance = Math.sqrt(
         minimumDistance * minimumDistance - depthDistance * depthDistance,
       );
@@ -613,12 +669,6 @@ function resolveBackgroundBubbleCollisions(): void {
       direction.normalize();
 
       const overlap = minimumXYDistance - distance;
-
-      if (overlap > 0.01) {
-        console.log("Bubble overlap:", overlap.toFixed(3));
-      }
-
-      // Separate overlapping bubbles so they don't remain stuck and repeatedly trigger collision impulses.
       const separation = overlap * 0.05;
 
       first.mesh.position.x -= direction.x * separation;
@@ -630,7 +680,6 @@ function resolveBackgroundBubbleCollisions(): void {
       const relativeVelocity = second.velocity.clone().sub(first.velocity);
       const speedAlongCollision = relativeVelocity.dot(direction);
 
-      // Gradually repel bubbles while they remain compressed.
       const springStrength = 0.00008;
       const dampingStrength = 0.00002;
 
@@ -694,7 +743,6 @@ let previousFrameTime = 0;
 // Run the simulation and render one frame, then schedule the next frame.
 function animate(timestamp: number = performance.now()): void {
   const bounds = getViewportBounds();
-  const time = timestamp * 0.001;
 
   const deltaTime =
     previousFrameTime === 0
@@ -703,10 +751,12 @@ function animate(timestamp: number = performance.now()): void {
 
   previousFrameTime = timestamp;
 
-  updateProjectBubbles(bounds, deltaTime);
-  resolveProjectBubbleCollisions();
+  guideProjectBubblesAwayFromEdges(bounds, deltaTime);
+  updateProjectBubbles(deltaTime);
+  resolveProjectBubbleCollisions(deltaTime);
   constrainProjectBubblesToViewport(bounds);
-  // updateBackgroundBubbles(time, deltaTime);
+
+  // updateBackgroundBubbles(timestamp / 1000, deltaTime);
   // resolveBackgroundBubbleCollisions();
 
   composer.render();

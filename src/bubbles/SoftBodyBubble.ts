@@ -165,7 +165,7 @@ export class SoftBodyBubble {
       -this.mesh.rotation.z,
     );
 
-    const impulse = strength * 12;
+    const impulse = strength * 24;
 
     const positions = this.surfaceMesh.positions;
     const velocities = this.bubbleState.velocities;
@@ -187,6 +187,49 @@ export class SoftBodyBubble {
       velocities[i] -= normal.x * impulse * falloff;
       velocities[i + 1] -= normal.y * impulse * falloff;
       velocities[i + 2] -= normal.z * impulse * falloff;
+    }
+  }
+
+  /**
+   * Applies sustained inward pressure while another bubble is in contact.
+   */
+  applyContactPressure(
+    direction: THREE.Vector2,
+    strength: number,
+    deltaTime: number,
+  ): void {
+    const localDirection = new THREE.Vector3(
+      direction.x,
+      direction.y,
+      0,
+    ).normalize();
+
+    localDirection.applyAxisAngle(
+      new THREE.Vector3(0, 0, 1),
+      -this.mesh.rotation.z,
+    );
+
+    const positions = this.surfaceMesh.positions;
+    const velocities = this.bubbleState.velocities;
+
+    const pressure = strength * 250 * deltaTime;
+
+    for (let i = 0; i < positions.length; i += 3) {
+      const normal = new THREE.Vector3(
+        positions[i],
+        positions[i + 1],
+        positions[i + 2],
+      ).normalize();
+
+      const alignment = normal.dot(localDirection);
+
+      if (alignment <= 0.35) continue;
+
+      const falloff = (alignment - 0.35) / 0.65;
+
+      velocities[i] -= normal.x * pressure * falloff;
+      velocities[i + 1] -= normal.y * pressure * falloff;
+      velocities[i + 2] -= normal.z * pressure * falloff;
     }
   }
 
