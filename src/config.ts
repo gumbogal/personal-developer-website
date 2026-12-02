@@ -50,6 +50,15 @@ export const config = {
     appearance: {
       sizeMin: 0.6, // Minimum size of the project bubbles.
       sizeMax: 1.2, // Maximum size of the project bubbles.
+
+      pulseAmplitude: 0.009,
+      pulseFrequency: 5 + Math.random() * 5.2,
+      pulsePhaseOffset: 1.2,
+
+      waveAmplitude: 0.09,
+      waveFrequency: 5.0,
+      waveSpeed: 2.0,
+      wavePhaseOffset: 1.2,
     },
     colors: [0x8ecae6, 0xffafcc, 0xcdb4db, 0xb7e4c7, 0xffd6a5],
     material: {

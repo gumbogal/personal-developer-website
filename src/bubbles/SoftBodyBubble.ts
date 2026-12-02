@@ -41,6 +41,13 @@ export class SoftBodyBubble {
 
   private accumulatedTime = 0;
 
+  private pulsePhase: number;
+  private pulseFrequency: number;
+
+  private visualPositions: Float32Array;
+
+  private shaderUniforms: { uTime: THREE.IUniform<number> } | null = null;
+
   constructor(
     material: THREE.MeshBasicMaterial,
     outlineMaterial: THREE.Material,
@@ -49,6 +56,7 @@ export class SoftBodyBubble {
 
     // Create an independent deformable surface for this bubble.
     this.surfaceMesh = createSurfaceMesh(MESH_DETAIL);
+    this.visualPositions = this.surfaceMesh.positions.slice();
     this.bubbleState = createBubbleState(this.surfaceMesh);
     this.edgeConstraints = createEdgeConstraints(this.surfaceMesh);
     this.volumeConstraint = createVolumeConstraint(this.bubbleState.restVolume);
@@ -56,10 +64,7 @@ export class SoftBodyBubble {
     // Create geometry whose vertex positions can be updated by the physics.
     this.geometry = new THREE.BufferGeometry();
 
-    this.positionAttribute = new THREE.BufferAttribute(
-      this.surfaceMesh.positions,
-      3,
-    );
+    this.positionAttribute = new THREE.BufferAttribute(this.visualPositions, 3);
 
     this.positionAttribute.setUsage(THREE.DynamicDrawUsage);
 
@@ -68,7 +73,83 @@ export class SoftBodyBubble {
     this.geometry.computeVertexNormals();
 
     // Give the bubble its fill, outline and glow.
-    const fill = new THREE.Mesh(this.geometry, material.clone());
+    const fillMaterial = material.clone();
+
+    fillMaterial.side = THREE.DoubleSide;
+
+    fillMaterial.onBeforeCompile = (shader) => {
+      shader.uniforms.uTime = { value: 0 };
+
+      this.shaderUniforms = shader.uniforms as {
+        uTime: THREE.IUniform<number>;
+      };
+
+      shader.vertexShader = shader.vertexShader.replace(
+        "#include <common>",
+        `
+      #include <common>
+
+      varying vec3 vBubblePosition;
+      varying vec3 vBubbleNormal;
+    `,
+      );
+
+      shader.vertexShader = shader.vertexShader.replace(
+        "#include <begin_vertex>",
+        `
+      #include <begin_vertex>
+
+      vBubblePosition = position;
+      vBubbleNormal = normalize(normalMatrix * normal);
+    `,
+      );
+
+      shader.fragmentShader = shader.fragmentShader.replace(
+        "#include <common>",
+        `
+      #include <common>
+
+      uniform float uTime;
+
+      varying vec3 vBubblePosition;
+      varying vec3 vBubbleNormal;
+    `,
+      );
+
+      shader.fragmentShader = shader.fragmentShader.replace(
+        "#include <color_fragment>",
+        `
+      #include <color_fragment>
+
+      // Edge highlights, giving the bubble a rounded, glossy appearance.
+      float fresnel = pow(
+        1.0 - abs(dot(
+          normalize(vBubbleNormal),
+          vec3(0.0, 0.0, 1.0)
+        )),
+        2.0
+      );
+
+      // Slowly shifting pearlescent colour variation.
+      float pearlescence = 0.5 + 0.5 * sin(
+        (vBubblePosition.x
+        + vBubblePosition.y * 0.7
+        + vBubblePosition.z * 0.4) * 8.0
+        + uTime * 0.8
+      );
+
+      float highlight = fresnel * 0.45 + pearlescence * 0.08;
+
+      diffuseColor.rgb = mix(
+        diffuseColor.rgb,
+        vec3(1.0),
+        clamp(highlight, 0.0, 0.55)
+      );
+    `,
+      );
+    };
+
+    const fill = new THREE.Mesh(this.geometry, fillMaterial);
     const outline = new THREE.Mesh(this.geometry, outlineMaterial.clone());
 
     const glowMaterial = new THREE.MeshBasicMaterial({
@@ -86,7 +167,7 @@ export class SoftBodyBubble {
     // Assign a random configured colour.
     const colors = config.projectBubbles.colors;
     const color = colors[Math.floor(Math.random() * colors.length)];
-    (fill.material as THREE.MeshBasicMaterial).color.setHex(color);
+    (fill.material as THREE.MeshPhongMaterial).color.setHex(color);
     glowMaterial.color.setHex(color);
 
     // Assign a random configured size.
@@ -97,6 +178,9 @@ export class SoftBodyBubble {
           config.projectBubbles.appearance.sizeMin);
 
     this.mesh.scale.setScalar(this.baseScale);
+
+    this.pulsePhase = Math.random() * Math.PI * 2;
+    this.pulseFrequency = config.projectBubbles.appearance.pulseFrequency;
 
     // Start at a random position.
     this.mesh.position.set(Math.random() * 6 - 3, Math.random() * 4 - 2, 0);
@@ -118,6 +202,58 @@ export class SoftBodyBubble {
 
   get collisionRadius(): number {
     return this.baseScale * 0.95;
+  }
+
+  private updatePulse(time: number): void {
+    const appearance = config.projectBubbles.appearance;
+
+    const pulse =
+      1 +
+      Math.sin(time * this.pulseFrequency + this.pulsePhase) *
+        appearance.pulseAmplitude;
+
+    this.mesh.scale.setScalar(this.baseScale * pulse);
+  }
+
+  private updateSurfaceWaves(time: number): void {
+    const appearance = config.projectBubbles.appearance;
+
+    const restPositions = this.surfaceMesh.restPositions;
+    const positions = this.surfaceMesh.positions;
+
+    const amplitude = appearance.waveAmplitude;
+    const frequency = appearance.waveFrequency;
+    const speed = appearance.waveSpeed;
+    const phaseOffset = appearance.wavePhaseOffset;
+
+    for (let i = 0; i < positions.length; i += 3) {
+      const x = restPositions[i];
+      const y = restPositions[i + 1];
+      const z = restPositions[i + 2];
+
+      // Combine several travelling waves from different directions.
+      const waveA = Math.sin((x + y * 0.5) * frequency - time * speed);
+
+      const waveB = Math.sin(
+        (y + z * 0.7) * frequency * 0.8 - time * speed * 1.3 + phaseOffset,
+      );
+
+      const waveC = Math.sin(
+        (z + x * 0.6) * frequency * 1.2 - time * speed * 0.7,
+      );
+
+      const wave = (waveA + waveB + waveC) / 3;
+
+      const scale = 1 + wave * amplitude;
+
+      this.visualPositions[i] = positions[i] * scale;
+      this.visualPositions[i + 1] = positions[i + 1] * scale;
+      this.visualPositions[i + 2] = positions[i + 2] * scale;
+    }
+
+      this.positionAttribute.needsUpdate = true;
+      this.geometry.computeVertexNormals();
+      this.geometry.computeBoundingSphere();
   }
 
   /**
@@ -236,7 +372,13 @@ export class SoftBodyBubble {
   /**
    * Advances movement and soft-body physics.
    */
-  update(deltaTime = 1 / 60): void {
+  update(deltaTime = 1 / 60, time = 0): void {
+    this.updatePulse(time);
+
+    if (this.shaderUniforms) {
+      this.shaderUniforms.uTime.value = time;
+    }
+
     const frameScale = Math.min(deltaTime, 0.05) * 60;
 
     // Preserve the existing gentle random movement.
@@ -259,6 +401,8 @@ export class SoftBodyBubble {
       this.updatePhysics();
       this.accumulatedTime -= FIXED_TIME_STEP;
     }
+
+    this.updateSurfaceWaves(time);
   }
 
   private updatePhysics(): void {
@@ -306,10 +450,5 @@ export class SoftBodyBubble {
       velocities[i] =
         ((positions[i] - previousPositions[i]) / FIXED_TIME_STEP) * DAMPING;
     }
-
-    // Update the visible mesh.
-    this.positionAttribute.needsUpdate = true;
-    this.geometry.computeVertexNormals();
-    this.geometry.computeBoundingSphere();
   }
 }

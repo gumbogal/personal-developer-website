@@ -307,9 +307,9 @@ for (let index = 0; index < config.backgroundBubbles.count; index++) {
 }
 
 // Advance foreground bubbles.
-function updateProjectBubbles(deltaTime: number): void {
+function updateProjectBubbles(deltaTime: number, time: number): void {
   for (const bubble of projectBubbles) {
-    bubble.update(deltaTime);
+    bubble.update(deltaTime, time);
   }
 }
 
@@ -752,7 +752,7 @@ function animate(timestamp: number = performance.now()): void {
   previousFrameTime = timestamp;
 
   guideProjectBubblesAwayFromEdges(bounds, deltaTime);
-  updateProjectBubbles(deltaTime);
+  updateProjectBubbles(deltaTime, timestamp / 1200);
   resolveProjectBubbleCollisions(deltaTime);
   constrainProjectBubblesToViewport(bounds);
 
