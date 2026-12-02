@@ -55,7 +55,7 @@ export const config = {
       pulseFrequency: 5 + Math.random() * 5.2,
       pulsePhaseOffset: 1.2,
 
-      waveAmplitude: 0.09,
+      waveAmplitude: 0.055,
       waveFrequency: 5.0,
       waveSpeed: 2.0,
       wavePhaseOffset: 1.2,
