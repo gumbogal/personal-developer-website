@@ -69,6 +69,6 @@ export const config = {
       opacity: 0.08, // Opacity of the glow around the project bubbles.
       scale: 1.15, // Scale of the glow around the project bubbles.
     },
-    meshDetail: 3, // Level of detail for the project bubble meshes (higher = more vertices).
+    meshDetail: 6, // Level of detail for the project bubble meshes (higher = more vertices).
   },
 };

@@ -389,7 +389,7 @@ export class SoftBodyBubble {
       -this.mesh.rotation.z,
     );
 
-    const impulse = strength * 24;
+    const impulse = strength * 12;
 
     const positions = this.surfaceMesh.positions;
     const velocities = this.bubbleState.velocities;
