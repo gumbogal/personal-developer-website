@@ -7,9 +7,7 @@ export interface VolumeConstraint {
   lambda: number;
 }
 
-/**
- * Creates a volume constraint for the bubble.
- */
+/** Saves the bubble's starting size so later steps can restore it. */
 export function createVolumeConstraint(restVolume: number): VolumeConstraint {
   return {
     restVolume,
@@ -17,9 +15,7 @@ export function createVolumeConstraint(restVolume: number): VolumeConstraint {
   };
 }
 
-/**
- * Resets the accumulated XPBD correction before a new physics step.
- */
+/** Clears the previous step's correction before calculating a fresh one. */
 export function resetVolumeConstraintLambda(
   constraint: VolumeConstraint,
 ): void {
@@ -27,10 +23,8 @@ export function resetVolumeConstraintLambda(
 }
 
 /**
- * Preserves the bubble's volume using XPBD.
- *
- * Lower compliance means a stiffer volume constraint.
- * Zero compliance attempts to preserve volume exactly.
+ * Pushes the surface points so the bubble keeps about the same enclosed size.
+ * Lower compliance makes this rule stronger; 0 tries to preserve size exactly.
  */
 export function solveVolumeConstraint(
   mesh: SurfaceMesh,
@@ -38,9 +32,11 @@ export function solveVolumeConstraint(
   deltaTime: number,
   compliance: number,
 ): number {
+  // See how far the current bubble has moved from its saved volume.
   const currentVolume = measureBubble(mesh, true).volume;
   const volumeError = currentVolume - constraint.restVolume;
 
+  // Find how each point contributes to changing the bubble's volume.
   const gradient = calculateVolumeGradient(mesh);
 
   let gradientLengthSquared = 0;

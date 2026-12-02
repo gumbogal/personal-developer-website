@@ -6,5 +6,6 @@ body {
 }
 
 body {
+  /* The scene fills the window, so the page itself should not scroll. */
   overflow: hidden;
 }

@@ -8,7 +8,8 @@ export interface EdgeConstraint {
 }
 
 /**
- * Creates one distance constraint for every unique mesh edge.
+ * Creates a soft link between every pair of connected surface points.
+ * These links help a dented bubble keep a smooth, connected skin.
  */
 export function createEdgeConstraints(mesh: SurfaceMesh): EdgeConstraint[] {
   const constraints: EdgeConstraint[] = [];
@@ -46,7 +47,7 @@ export function createEdgeConstraints(mesh: SurfaceMesh): EdgeConstraint[] {
 }
 
 /**
- * Resets accumulated XPBD corrections before a new physics step.
+ * Clears remembered corrections before starting the next physics step.
  */
 export function resetEdgeConstraintLambdas(
   constraints: EdgeConstraint[],
@@ -57,11 +58,10 @@ export function resetEdgeConstraintLambdas(
 }
 
 /**
- * Solves edge-length constraints using XPBD.
+ * Moves linked points back toward the distance they had in the round bubble.
+ * This is the step that makes stretched or compressed patches spring back.
  *
- * compliance:
- * 0 = rigid edges
- * Higher values = softer edges
+ * The softness setting is called compliance: 0 is rigid, larger values are softer.
  */
 export function solveEdgeConstraints(
   mesh: SurfaceMesh,
@@ -85,10 +85,10 @@ export function solveEdgeConstraints(
 
     if (distance < 1e-8) continue;
 
-    // How far the edge is from its original length.
+    // Measure how much this link has stretched or shrunk.
     const constraintError = distance - edge.restLength;
 
-    // XPBD correction.
+    // Share a correction between the two connected points.
     const deltaLambda = (-constraintError - alpha * edge.lambda) / (2 + alpha);
 
     edge.lambda += deltaLambda;

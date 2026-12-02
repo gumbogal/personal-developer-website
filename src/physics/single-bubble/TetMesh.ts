@@ -14,6 +14,10 @@ export interface TetMeshData {
   surfaceIndices: Uint32Array;
 }
 
+/**
+ * Divides the bubble's surface into triangles and joins each one to a center
+ * point, creating small pyramid-shaped pieces for volume-based calculations.
+ */
 export function createTetMesh(detail = 1): TetMeshData {
   const geometry = new THREE.IcosahedronGeometry(1, detail);
   const positionAttribute = geometry.getAttribute("position");
@@ -61,7 +65,7 @@ export function createTetMesh(detail = 1): TetMeshData {
   const faceCount = surfaceIndices.length / 3;
   const tetrahedra = new Uint32Array(faceCount * 4);
 
-  // Connect every outer triangle to the central vertex.
+  // Join each surface triangle to the center to make one small tetrahedron.
   for (let face = 0; face < faceCount; face++) {
     const source = face * 3;
     const target = face * 4;

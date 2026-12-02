@@ -7,16 +7,20 @@ import { RenderPass } from "three/addons/postprocessing/RenderPass.js";
 import { SoftBodyBubble } from "./bubbles/SoftBodyBubble";
 import { config } from "./config";
 
+/** Movement, depth, and temporary collision effects for one background bubble. */
 interface BackgroundBubbleState {
   mesh: THREE.Group;
+  /** Sideways direction and speed. */
   velocity: THREE.Vector2;
   baseSize: number;
   drift: number;
+  /** Values that move the bubble smoothly along its optional depth path. */
   depthPhase: number;
   depthSpeed: number;
   depthProgress: number;
   depthDirection: 1 | -1;
   travelsInDepth: boolean;
+  /** The graphics-card effect uses these values to draw a dent on impact. */
   impactPosition: THREE.Vector3;
   impactStrength: number;
   shaderUniforms: ReturnType<typeof createBackgroundBubbleShaderUniforms>;
@@ -25,6 +29,7 @@ interface BackgroundBubbleState {
   contactCompression: number;
 }
 
+/** Half-width and half-height of the visible world, measured from its center. */
 interface ViewportBounds {
   x: number;
   y: number;
@@ -118,6 +123,7 @@ const backgroundOutlineMaterial = new THREE.MeshBasicMaterial({
 });
 
 function createBackgroundBubbleShaderUniforms() {
+  // Shared between the fill and outline so both surfaces deform together.
   return {
     uTime: { value: 0 },
     uImpactPosition: {
@@ -131,6 +137,8 @@ function addBackgroundBubbleDeformation(
   material: THREE.MeshBasicMaterial,
   uniforms: ReturnType<typeof createBackgroundBubbleShaderUniforms>,
 ): void {
+  // These simple ripples and dents run on the graphics card, avoiding the
+  // heavier vertex-by-vertex physics used for the larger foreground bubbles.
   material.onBeforeCompile = (shader) => {
     shader.uniforms.uTime = uniforms.uTime;
     shader.uniforms.uImpactPosition = uniforms.uImpactPosition;
@@ -164,6 +172,7 @@ function addBackgroundBubbleDeformation(
           normalize(uImpactPosition)
         );
 
+        // Make the dent strongest near the hit point and fade it across the surface.
         float impactFalloff = exp(-max(1.0 - impactDot, 0.0) * 2.0);
 
         float impactDent = -uImpactStrength * impactFalloff * 0.8;
@@ -183,7 +192,7 @@ const backgroundBubbleStates: BackgroundBubbleState[] = [];
 const fadeStartZ = -2;
 const fadeEndZ = 0;
 
-// Convert a bubble's depth into the horizontal and vertical camera bounds.
+// Convert a bubble's depth into the visible width and height at that distance.
 function getViewportBounds(z = 0): ViewportBounds {
   const distance = camera.position.z - z;
   const vertical =
@@ -236,7 +245,7 @@ function spawnBackgroundBubble(mesh: THREE.Group): THREE.Vector2 {
   return new THREE.Vector2((Math.random() - 0.5) * 0.8, -1).normalize();
 }
 
-// Create the background bubble meshes and initialize their motion once.
+// Build the background bubbles once; each frame only updates their positions.
 for (let index = 0; index < config.backgroundBubbles.count; index++) {
   const mesh = new THREE.Group();
   const { sizeMin, sizeMax, depthTravelChance } =
@@ -286,6 +295,7 @@ for (let index = 0; index < config.backgroundBubbles.count; index++) {
       0,
     );
 
+    // Choose a starting point on the bubble's back-and-forth depth path.
     const depthProgress = Math.random();
 
     mesh.position.z = depthMin + depthProgress * (depthMax - depthMin);
@@ -326,6 +336,7 @@ for (let index = 0; index < config.backgroundBubbles.count; index++) {
 
 // Advance foreground bubbles.
 function updateProjectBubbles(deltaTime: number, time: number): void {
+  // Each foreground bubble advances its own movement and surface physics.
   for (const bubble of projectBubbles) {
     bubble.update(deltaTime, time);
   }
@@ -339,6 +350,7 @@ function guideProjectBubblesAwayFromEdges(
   const influenceDistance = 0.8;
   const dampingStrength = 2.0;
 
+  // Bubbles slow down gently near an edge instead of bouncing off it sharply.
   const influence = (distance: number): number => {
     const proximity = THREE.MathUtils.clamp(
       1 - distance / influenceDistance,
@@ -412,6 +424,7 @@ function resolveProjectBubbleCollisions(): void {
       const firstExtent = first.getSurfaceExtent(direction);
       const secondExtent = second.getSurfaceExtent(direction.clone().negate());
 
+      // Use each bubble's current shape, not just its original round radius.
       const minimumDistance = firstExtent + secondExtent;
 
       if (distance >= minimumDistance) {
@@ -421,6 +434,7 @@ function resolveProjectBubbleCollisions(): void {
       const overlap = minimumDistance - distance;
       const contactDirection = new THREE.Vector2(direction.x, direction.y);
 
+      // Dent the two facing patches, then make a small positional correction.
       first.applyContactDeformation(contactDirection, overlap);
       second.applyContactDeformation(contactDirection.clone().negate(), overlap);
 
@@ -433,6 +447,7 @@ function resolveProjectBubbleCollisions(): void {
       const speedAlongCollision = relativeVelocity.dot(direction);
 
       if (speedAlongCollision < 0) {
+        // Only exchange motion while the bubbles are moving into each other.
         const impulseStrength = (-(1 + restitution) * speedAlongCollision) / 2;
         const impulse = direction.clone().multiplyScalar(impulseStrength);
         const impactStrength = THREE.MathUtils.clamp(
@@ -457,6 +472,7 @@ function resolveProjectBubbleCollisions(): void {
 // Keep foreground bubbles inside the viewport without repeatedly reversing
 // bubbles that are already travelling away from a boundary.
 function constrainProjectBubblesToViewport(bounds: ViewportBounds): void {
+  // Use a soft bounce so bubbles stay visible without sticking to the edges.
   const boundaryRestitution = 0.3;
 
   for (const bubble of projectBubbles) {
@@ -514,6 +530,7 @@ function updateBackgroundBubbles(time: number, deltaTime: number): void {
     const state = backgroundBubbleStates[index];
     const { mesh, velocity, baseSize } = state;
 
+    // Some bubbles move between front and back; most stay at one depth.
     if (state.travelsInDepth) {
       state.depthProgress +=
         (state.depthDirection * state.depthSpeed * deltaTime) / depthRange;
@@ -552,9 +569,11 @@ function updateBackgroundBubbles(time: number, deltaTime: number): void {
 
     const speed = velocity.length();
 
+    // Let faster-moving background bubbles stretch slightly in their direction.
     const stretch =
       THREE.MathUtils.clamp(speed / movement.speedMax, 0, 1) * 0.16;
 
+    // Smooth collision dents so they fade instead of popping on and off.
     state.shaderImpact = THREE.MathUtils.damp(
       state.shaderImpact,
       Math.min(state.contactCompression * 10, 1),
@@ -593,6 +612,7 @@ function updateBackgroundBubbles(time: number, deltaTime: number): void {
 
     mesh.scale.set(visualSize * stretchX, visualSize * squashY, visualSize);
 
+    // Fade distant bubbles so the scene has a sense of depth.
     const opacityMultiplier =
       1 - THREE.MathUtils.smoothstep(mesh.position.z, fadeStartZ, fadeEndZ);
 
@@ -634,6 +654,7 @@ function updateBackgroundBubbles(time: number, deltaTime: number): void {
 // Background collisions add a small impact squash and exchange velocity along
 // the collision axis. Unlike the foreground, bubbles are not pushed apart.
 function resolveBackgroundBubbleCollisions(): void {
+  // Clear last frame's contact amount before checking all pairs again.
   for (const state of backgroundBubbleStates) {
     state.contactCompression = 0;
   }
@@ -656,6 +677,7 @@ function resolveBackgroundBubbleCollisions(): void {
         second.mesh.position.y - first.mesh.position.y,
       );
 
+      // Bubbles only collide if they are close enough both on screen and in depth.
       const depthDistance = Math.abs(
         second.mesh.position.z - first.mesh.position.z,
       );
@@ -689,6 +711,7 @@ function resolveBackgroundBubbleCollisions(): void {
       const relativeVelocity = second.velocity.clone().sub(first.velocity);
       const speedAlongCollision = relativeVelocity.dot(direction);
 
+      // A soft spring nudges the bubbles apart without a hard bounce.
       const springStrength = 0.00008;
       const dampingStrength = 0.00002;
 
@@ -700,6 +723,7 @@ function resolveBackgroundBubbleCollisions(): void {
       first.velocity.addScaledVector(force, -1);
       second.velocity.addScaledVector(force, 1);
 
+      // Convert overlap into a small visual dent, with a limit for deep overlap.
       const compression = THREE.MathUtils.clamp(
         overlap / minimumXYDistance,
         0,
@@ -760,11 +784,13 @@ function animate(timestamp: number = performance.now()): void {
 
   previousFrameTime = timestamp;
 
+  // Update in order: drift, collide, then keep the foreground inside the view.
   guideProjectBubblesAwayFromEdges(bounds, deltaTime);
   updateProjectBubbles(deltaTime, timestamp / 1200);
   resolveProjectBubbleCollisions();
   constrainProjectBubblesToViewport(bounds);
 
+  // Background movement is paused for now; enable these calls to use it.
   // updateBackgroundBubbles(timestamp / 1000, deltaTime);
   // resolveBackgroundBubbleCollisions();
 

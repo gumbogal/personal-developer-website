@@ -1,10 +1,8 @@
 import type { SurfaceMesh } from "./SurfaceMesh";
 
 /**
- * Calculates the gradient of the bubble's surface area.
- *
- * The gradient describes how moving each vertex affects
- * the total surface area.
+ * Finds how each surface point could move to make the bubble's skin smaller.
+ * This direction is used like a gentle pulling force on the surface.
  */
 export function calculateSurfaceAreaGradient(mesh: SurfaceMesh): Float32Array {
   const positions = mesh.positions;
@@ -54,7 +52,7 @@ export function calculateSurfaceAreaGradient(mesh: SurfaceMesh): Float32Array {
     const ny = normalY / normalLength;
     const nz = normalZ / normalLength;
 
-    // Calculate the surface-area gradient for each vertex.
+    // Work out how much moving each corner would change this triangle's area.
     const gradientAX = 0.5 * ((by - cy) * nz - (bz - cz) * ny);
     const gradientAY = 0.5 * ((bz - cz) * nx - (bx - cx) * nz);
     const gradientAZ = 0.5 * ((bx - cx) * ny - (by - cy) * nx);
@@ -85,8 +83,7 @@ export function calculateSurfaceAreaGradient(mesh: SurfaceMesh): Float32Array {
 }
 
 /**
- * Applies a force that encourages the bubble to minimise
- * its surface area.
+ * Gently pulls the surface toward a smaller, smoother shape.
  *
  * Volume preservation must be solved separately to prevent
  * the bubble from simply collapsing.

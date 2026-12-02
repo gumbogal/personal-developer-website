@@ -71,6 +71,7 @@ const volumeConstraint = createVolumeConstraint(bubbleState.restVolume);
 // Initial deformation
 // --------------------------------------------------
 
+// Push a small patch inward so the demo starts with a visible dent.
 const initialImpulse = 20.0;
 
 for (let i = 0; i < surfaceMesh.positions.length; i += 3) {
@@ -89,7 +90,7 @@ for (let i = 0; i < surfaceMesh.positions.length; i += 3) {
   }
 }
 
-// Remove average velocity so the bubble does not drift.
+// Balance the pushes so the whole bubble deforms without flying away.
 const vertexCount = surfaceMesh.positions.length / 3;
 
 const averageVelocity = new THREE.Vector3();
@@ -200,11 +201,11 @@ function updatePhysics(): void {
     surfaceMesh.positions[i] += bubbleState.velocities[i] * fixedTimeStep;
   }
 
-  // Reset accumulated XPBD corrections once per substep.
+  // Clear the previous corrections before this small physics step begins.
   resetEdgeConstraintLambdas(edgeConstraints);
   resetVolumeConstraintLambda(volumeConstraint);
 
-  // Solve the constraints.
+  // Pull the surface links and total size back toward their saved values.
   for (let iteration = 0; iteration < solverIterations; iteration++) {
     solveEdgeConstraints(
       surfaceMesh,
@@ -221,7 +222,7 @@ function updatePhysics(): void {
     );
   }
 
-  // Recalculate velocities from the corrected positions.
+  // Recalculate speed after constraints have moved any points back into place.
   for (let i = 0; i < bubbleState.velocities.length; i++) {
     bubbleState.velocities[i] =
       (surfaceMesh.positions[i] - previousPositions[i]) / fixedTimeStep;
@@ -229,7 +230,7 @@ function updatePhysics(): void {
     bubbleState.velocities[i] *= damping;
   }
 
-  // Measure deformation relative to the original shape.
+  // Find the point that has moved farthest from its starting position.
   let maximumDeformation = 0;
 
   for (let i = 0; i < surfaceMesh.positions.length; i += 3) {
@@ -244,7 +245,7 @@ function updatePhysics(): void {
     maximumDeformation = Math.max(maximumDeformation, deformation);
   }
 
-  // Collect measurements for diagnostics.
+  // Print occasional measurements to help tune the physics.
   diagnosticCounter++;
 
   if (diagnosticCounter >= 30) {
@@ -273,6 +274,7 @@ function updateVisuals(): void {
   bubbleGeometry.computeVertexNormals();
   positionAttribute.needsUpdate = true;
 
+  // Draw a line between every linked pair of surface points.
   let positionIndex = 0;
 
   for (const edge of edgeConstraints) {
@@ -306,6 +308,7 @@ function animate(time: number): void {
     previousFrameTime = time;
   }
 
+  // Limit large time jumps after a paused tab so the simulation stays stable.
   const frameTime = Math.min((time - previousFrameTime) / 1000, 0.05);
 
   previousFrameTime = time;
@@ -326,6 +329,7 @@ function animate(time: number): void {
 // --------------------------------------------------
 
 window.addEventListener("resize", () => {
+  // Keep the 3D view correctly shaped when the browser window changes size.
   camera.aspect = window.innerWidth / window.innerHeight;
   camera.updateProjectionMatrix();
 

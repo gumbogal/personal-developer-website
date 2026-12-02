@@ -3,9 +3,14 @@ import type { BubbleState } from "./BubbleState";
 import { measureBubble } from "./BubbleGeometry";
 
 export interface PressureSettings {
+  /** How strongly the bubble pushes back when its size changes. */
   stiffness: number;
 }
 
+/**
+ * Finds which way each surface point should move to change the bubble's size.
+ * The returned values describe both the direction and amount of that change.
+ */
 export function calculateVolumeGradient(mesh: SurfaceMesh): Float32Array {
   const positions = mesh.positions;
   const surfaceIndices = mesh.triangles;
@@ -56,6 +61,10 @@ export function calculateVolumeGradient(mesh: SurfaceMesh): Float32Array {
   return gradient;
 }
 
+/**
+ * Estimates the push or pull needed to bring the bubble back toward its
+ * starting size.
+ */
 export function calculatePressureForces(
   state: BubbleState,
   settings: PressureSettings,
@@ -64,12 +73,14 @@ export function calculatePressureForces(
   currentVolume: number;
   forces: Float32Array;
 } {
+  // Compare the current size with the saved starting size.
   const currentVolume = measureBubble(state.mesh, true).volume;
 
   if (currentVolume <= 0) {
     throw new Error("Bubble has zero or negative volume.");
   }
 
+  // A smaller bubble pushes outward; a larger one is pulled inward.
   const pressure = settings.stiffness * (state.restVolume / currentVolume - 1);
 
   const gradient = calculateVolumeGradient(state.mesh);

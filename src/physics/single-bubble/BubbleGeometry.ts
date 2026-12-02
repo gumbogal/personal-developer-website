@@ -5,6 +5,10 @@ export interface BubbleMeasurements {
   surfaceArea: number;
 }
 
+/**
+ * Measures how much space the bubble encloses and how much skin it has.
+ * By default this measures the saved round shape; pass true for the live shape.
+ */
 export function measureBubble(
   mesh: SurfaceMesh,
   useCurrentPositions = false,
@@ -33,14 +37,14 @@ export function measureBubble(
     const cy = positions[c + 1];
     const cz = positions[c + 2];
 
-    // Calculate signed volume contributed by this triangle.
+    // Treat this triangle and the center of the bubble as a tiny pyramid.
     volume +=
       (ax * (by * cz - bz * cy) +
         ay * (bz * cx - bx * cz) +
         az * (bx * cy - by * cx)) /
       6;
 
-    // Calculate the triangle's surface area.
+    // Add this triangle's area to the bubble's total skin area.
     const abx = bx - ax;
     const aby = by - ay;
     const abz = bz - az;
@@ -67,5 +71,6 @@ export function calculateSurfaceArea(
   mesh: SurfaceMesh,
   useCurrentPositions = false,
 ): number {
+  // Convenience helper for callers that only need the amount of surface skin.
   return measureBubble(mesh, useCurrentPositions).surfaceArea;
 }

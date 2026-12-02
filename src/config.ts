@@ -1,11 +1,12 @@
 export const config = {
+  // Small decorative bubbles behind the larger project bubbles.
   backgroundBubbles: {
     count: 400, // Number of background bubbles to generate.
     movement: {
-      speedMin: 0.001, // Minimum speed of the background bubbles.
-      speedMax: 0.006, // Maximum speed of the background bubbles.
-      depthSpeedMin: 0.08,
-      depthSpeedMax: 0.16,
+      speedMin: 0.001, // Slowest sideways movement.
+      speedMax: 0.006, // Fastest sideways movement.
+      depthSpeedMin: 0.08, // Slowest movement toward or away from the camera.
+      depthSpeedMax: 0.16, // Fastest movement toward or away from the camera.
 
       driftMin: 0.000001, // Minimum drift amount for the background bubbles.
       driftMax: 0.00001, // Maximum drift amount for the background bubbles.
@@ -20,7 +21,7 @@ export const config = {
 
       pulseAmplitude: 0.009, // Amplitude of the pulsing effect for the background bubbles.
       pulseFrequency: 5 + Math.random() * 5.2, // Frequency of the pulsing effect for the background bubbles.
-      pulsePhaseOffset: 1.2, // Phase offset for the pulsing effect of the background bubbles.
+      pulsePhaseOffset: 1.2, // Offsets each bubble's pulse so they do not move in sync.
 
       depthMin: -2, // Minimum depth (z-position) of the background bubbles.
       depthMax: -2, // Maximum depth (z-position) of the background bubbles.
@@ -39,6 +40,7 @@ export const config = {
   },
 
   projectBubbles: {
+    // Larger bubbles that display the projects and use the soft-body solver.
     count: 5, // Number of project bubbles to generate.
     movement: {
       speedMin: 0.001, // Minimum speed of the project bubbles.
@@ -51,16 +53,16 @@ export const config = {
       sizeMin: 0.6, // Minimum size of the project bubbles.
       sizeMax: 1.2, // Maximum size of the project bubbles.
 
-      pulseAmplitude: 0.009,
-      pulseFrequency: 5 + Math.random() * 5.2,
-      pulsePhaseOffset: 1.2,
+      pulseAmplitude: 0.009, // How much the bubble gently grows and shrinks.
+      pulseFrequency: 5 + Math.random() * 5.2, // How quickly it pulses.
+      pulsePhaseOffset: 1.2, // Varies when each bubble reaches its largest size.
 
-      waveAmplitude: 0.055,
-      waveFrequency: 5.0,
-      waveSpeed: 2.0,
-      wavePhaseOffset: 1.2,
+      waveAmplitude: 0.055, // Strength of the slow ripples across the surface.
+      waveFrequency: 5.0, // Spacing between ripples.
+      waveSpeed: 2.0, // How quickly ripples travel.
+      wavePhaseOffset: 1.2, // Gives bubbles different ripple timing.
     },
-    colors: [0x8ecae6, 0xffafcc, 0xcdb4db, 0xb7e4c7, 0xffd6a5],
+    colors: [0x8ecae6, 0xffafcc, 0xcdb4db, 0xb7e4c7, 0xffd6a5], // Random fill color for each bubble.
     material: {
       fillOpacity: 0.3, // Opacity of the fill material for the project bubbles.
       outlineOpacity: 0.5, // Opacity of the outline material for the project bubbles.

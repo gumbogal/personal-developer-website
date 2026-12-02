@@ -2,6 +2,7 @@ import type { SurfaceMesh } from "./SurfaceMesh";
 import { measureBubble } from "./BubbleGeometry";
 
 export interface BubbleState {
+  /** The surface points and triangles that make up the bubble. */
   mesh: SurfaceMesh;
 
   /** Velocity of each vertex, stored as x, y, z triples. */
@@ -15,6 +16,7 @@ export interface BubbleState {
 }
 
 export function createBubbleState(mesh: SurfaceMesh): BubbleState {
+  // Save the starting size so the solver can restore it after a dent.
   const measurements = measureBubble(mesh);
 
   return {

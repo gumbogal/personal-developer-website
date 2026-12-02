@@ -64,10 +64,12 @@ export class Bubble {
 
   // Remember the strongest recent impact so the bubble can squash briefly.
   applyImpact(direction: THREE.Vector2, strength: number): void {
+    // Keep the strongest hit until the shape has had time to recover.
     this.impact = Math.max(this.impact, strength);
     this.impactDirection.copy(direction).normalize();
   }
 
+  // The un-deformed radius used by simple collision checks.
   get collisionRadius(): number {
     return this.baseScale;
   }
@@ -105,6 +107,7 @@ export class Bubble {
         : Math.atan2(this.velocity.y, this.velocity.x);
 
     const stretchX = 1 + stretch + impactAmount;
+    // Expanding one axis while shrinking another keeps the bubble's size similar.
     const squashY = 1 / stretchX;
 
     this.mesh.scale.set(

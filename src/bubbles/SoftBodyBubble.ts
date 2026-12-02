@@ -22,6 +22,8 @@ const EDGE_COMPLIANCE = 1e-3;
 const VOLUME_COMPLIANCE = 0;
 const SURFACE_TENSION_STRENGTH = 0.1;
 const DAMPING = 0.995;
+
+// These rates ease the impact shape in and out so it does not snap back.
 const IMPACT_RECOVERY_RATE = 0.45;
 const IMPACT_RESPONSE_RATE = 3.5;
 const IMPACT_DIRECTION_RATE = 3;
@@ -282,6 +284,8 @@ export class SoftBodyBubble {
     const frequency = appearance.waveFrequency;
     const speed = appearance.waveSpeed;
     const phaseOffset = appearance.wavePhaseOffset;
+
+    // Compress along the collision direction and spread out sideways.
     const squashScale = 1 - this.impactStrength;
     const bulgeScale = 1 / Math.sqrt(squashScale);
     const impactX = this.impactDirection.x;
@@ -333,7 +337,7 @@ export class SoftBodyBubble {
         THREE.MathUtils.lerp(ownZ, averageZ * inverseCount, smoothing);
     }
 
-    // Apply the existing travelling waves to the smoothed shape.
+    // Add small travelling ripples, then apply any lingering impact squash.
     for (let i = 0; i < this.smoothedPositions.length; i += 3) {
       const x = this.smoothedPositions[i];
       const y = this.smoothedPositions[i + 1];
@@ -355,6 +359,7 @@ export class SoftBodyBubble {
       const wavedX = x * scale;
       const wavedY = y * scale;
       const wavedZ = z * scale;
+      // Separate each point into its along-impact and sideways parts.
       const impactProjection =
         wavedX * impactX + wavedY * impactY + wavedZ * impactZ;
 
@@ -375,11 +380,11 @@ export class SoftBodyBubble {
   }
 
   /**
-   * Measures the bubble's actual surface extent in a world-space direction.
-   * Uses the current, potentially deformed vertex positions.
+   * Finds how far the live surface reaches along a direction in the scene.
+   * This checks the deformed shape instead of assuming the bubble is round.
    */
-  getSurfaceExtent(worldDirection: THREE.Vector3): number {
-    const localDirection = worldDirection
+  getSurfaceExtent(sceneDirection: THREE.Vector3): number {
+    const localDirection = sceneDirection
       .clone()
       .normalize()
       .applyQuaternion(this.mesh.quaternion.clone().invert());
@@ -400,8 +405,8 @@ export class SoftBodyBubble {
   }
 
   /**
-   * Indents a small patch of the surface at a contact point.
-   * The direction is supplied in world-space X/Y coordinates.
+   * Pushes a small patch inward where another bubble is pressing against it.
+   * The direction points from this bubble toward the other one.
    */
   applyContactDeformation(
     direction: THREE.Vector2,
@@ -421,6 +426,8 @@ export class SoftBodyBubble {
     );
 
     const positions = this.surfaceMesh.positions;
+
+    // Limit the dent so a deep overlap cannot squash the whole bubble.
     const indentation = Math.min(
       penetration * 0.35,
       this.baseScale * 0.12,
@@ -442,6 +449,7 @@ export class SoftBodyBubble {
 
       if (alignment <= 0.45) continue;
 
+      // Fade the dent smoothly toward the edges of the contact patch.
       const falloff = THREE.MathUtils.smoothstep(alignment, 0.45, 1);
       const correction = indentation * falloff;
 
@@ -451,6 +459,10 @@ export class SoftBodyBubble {
     }
   }
 
+  /**
+   * Remember a collision so the bubble can squash gently over the next moments.
+   * The direction points from this bubble toward the one it hit.
+   */
   applyImpact(direction: THREE.Vector2, strength: number): void {
     const localDirection = new THREE.Vector3(
       direction.x,
@@ -479,6 +491,7 @@ export class SoftBodyBubble {
   update(deltaTime = 1 / 60, time = 0): void {
     const elapsed = Math.min(Math.max(deltaTime, 0), 0.05);
 
+    // Let the squash linger, then ease its size and direction back to normal.
     this.impactTarget *= Math.exp(-IMPACT_RECOVERY_RATE * elapsed);
     this.impactStrength = THREE.MathUtils.damp(
       this.impactStrength,
@@ -500,6 +513,7 @@ export class SoftBodyBubble {
       this.shaderUniforms.uTime.value = time;
     }
 
+    // Scale movement by frame length so it stays similar at different frame rates.
     const frameScale = Math.min(deltaTime, 0.05) * 60;
 
     const movement = config.projectBubbles.movement;
@@ -530,6 +544,7 @@ export class SoftBodyBubble {
 
     const previousPositions = positions.slice();
 
+    // Pull the surface inward slightly before the shape-restoring steps run.
     applySurfaceTension(
       this.surfaceMesh,
       velocities,
@@ -541,9 +556,11 @@ export class SoftBodyBubble {
       positions[i] += velocities[i] * FIXED_TIME_STEP;
     }
 
+    // Start each small physics step with fresh solver history.
     resetEdgeConstraintLambdas(this.edgeConstraints);
     resetVolumeConstraintLambda(this.volumeConstraint);
 
+    // Repeated passes let the bubble keep its mesh connections and overall size.
     for (let iteration = 0; iteration < SOLVER_ITERATIONS; iteration++) {
       solveEdgeConstraints(
         this.surfaceMesh,
