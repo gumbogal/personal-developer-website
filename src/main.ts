@@ -1,5 +1,6 @@
 import "./style.css";
 import * as THREE from "three";
+import { RoomEnvironment } from "three/addons/environments/RoomEnvironment.js";
 import { BokehPass } from "three/addons/postprocessing/BokehPass.js";
 import { EffectComposer } from "three/addons/postprocessing/EffectComposer.js";
 import { RenderPass } from "three/addons/postprocessing/RenderPass.js";
@@ -33,6 +34,17 @@ interface ViewportBounds {
 const scene = new THREE.Scene();
 scene.background = new THREE.Color(0x10121f);
 
+const ambientLight = new THREE.AmbientLight(0xffffff, 1.2);
+scene.add(ambientLight);
+
+const keyLight = new THREE.DirectionalLight(0xffffff, 3.0);
+keyLight.position.set(-3, 5, 5);
+scene.add(keyLight);
+
+const fillLight = new THREE.DirectionalLight(0xffffff, 1.0);
+fillLight.position.set(4, -2, 3);
+scene.add(fillLight);
+
 const camera = new THREE.PerspectiveCamera(
   75,
   window.innerWidth / window.innerHeight,
@@ -44,6 +56,16 @@ camera.position.z = 5;
 const renderer = new THREE.WebGLRenderer({ antialias: true });
 renderer.setSize(window.innerWidth, window.innerHeight);
 document.body.appendChild(renderer.domElement);
+
+// Create a procedural studio environment for reflective materials.
+const roomEnvironment = new RoomEnvironment();
+const pmremGenerator = new THREE.PMREMGenerator(renderer);
+
+scene.environment = pmremGenerator.fromScene(roomEnvironment).texture;
+scene.environmentIntensity = 1.0;
+
+roomEnvironment.dispose();
+pmremGenerator.dispose();
 
 const composer = new EffectComposer(renderer);
 composer.addPass(new RenderPass(scene, camera));
@@ -58,13 +80,18 @@ composer.addPass(
 // Shared sphere geometry and foreground bubble materials.
 const geometry = new THREE.SphereGeometry(1, 32, 32);
 
-const projectBubbleMaterial = new THREE.MeshBasicMaterial({
+const projectBubbleMaterial = new THREE.MeshPhysicalMaterial({
   color: 0xffffff,
   transparent: true,
   opacity: config.projectBubbles.material.fillOpacity,
+  roughness: 0.12,
+  metalness: 0,
+  clearcoat: 1.0,
+  clearcoatRoughness: 0.08,
+  side: THREE.DoubleSide,
 });
 
-const projectBubbleOutlineMaterial = new THREE.MeshBasicMaterial({
+const projectBubbleOutlineMaterial = new THREE.MeshPhysicalMaterial({
   color: 0xffffff,
   transparent: true,
   opacity: 0,
