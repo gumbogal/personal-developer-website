@@ -42,6 +42,7 @@ export class SoftBodyBubble {
   private pulseFrequency: number;
 
   private visualPositions: Float32Array;
+  private smoothedPositions: Float32Array;
 
   private shaderUniforms: { uTime: THREE.IUniform<number> } | null = null;
 
@@ -50,6 +51,7 @@ export class SoftBodyBubble {
 
     // Create an independent deformable surface for this bubble.
     this.surfaceMesh = createSurfaceMesh(config.projectBubbles.meshDetail);
+    this.smoothedPositions = this.surfaceMesh.positions.slice();
     this.visualPositions = this.surfaceMesh.positions.slice();
     this.bubbleState = createBubbleState(this.surfaceMesh);
     this.edgeConstraints = createEdgeConstraints(this.surfaceMesh);
@@ -59,14 +61,13 @@ export class SoftBodyBubble {
     this.geometry = new THREE.BufferGeometry();
 
     this.positionAttribute = new THREE.BufferAttribute(this.visualPositions, 3);
-
     this.positionAttribute.setUsage(THREE.DynamicDrawUsage);
 
     this.geometry.setAttribute("position", this.positionAttribute);
     this.geometry.setIndex(Array.from(this.surfaceMesh.triangles));
     this.geometry.computeVertexNormals();
 
-    // Give the bubble its fill, outline and glow.
+    // Create the bubble's fill material.
     const fillMaterial = material.clone();
 
     fillMaterial.side = THREE.DoubleSide;
@@ -97,6 +98,7 @@ export class SoftBodyBubble {
         vBubbleNormal = normalize(normalMatrix * normal);
         `,
       );
+
       shader.fragmentShader = shader.fragmentShader.replace(
         "#include <common>",
         `
@@ -109,39 +111,39 @@ export class SoftBodyBubble {
 
         // Pseudo-random value for each point in 3D space.
         float hash31(vec3 p) {
-        p = fract(p * 0.1031);
-        p += dot(p, p.yzx + 33.33);
-        return fract((p.x + p.y) * p.z);
+          p = fract(p * 0.1031);
+          p += dot(p, p.yzx + 33.33);
+          return fract((p.x + p.y) * p.z);
         }
 
         // Smooth interpolated 3D value noise.
         float noise3D(vec3 p) {
-        vec3 i = floor(p);
-        vec3 f = fract(p);
+          vec3 i = floor(p);
+          vec3 f = fract(p);
 
-        f = f * f * (3.0 - 2.0 * f);
+          f = f * f * (3.0 - 2.0 * f);
 
-        float n000 = hash31(i);
-        float n100 = hash31(i + vec3(1.0, 0.0, 0.0));
-        float n010 = hash31(i + vec3(0.0, 1.0, 0.0));
-        float n110 = hash31(i + vec3(1.0, 1.0, 0.0));
-        float n001 = hash31(i + vec3(0.0, 0.0, 1.0));
-        float n101 = hash31(i + vec3(1.0, 0.0, 1.0));
-        float n011 = hash31(i + vec3(0.0, 1.0, 1.0));
-        float n111 = hash31(i + vec3(1.0, 1.0, 1.0));
+          float n000 = hash31(i);
+          float n100 = hash31(i + vec3(1.0, 0.0, 0.0));
+          float n010 = hash31(i + vec3(0.0, 1.0, 0.0));
+          float n110 = hash31(i + vec3(1.0, 1.0, 0.0));
+          float n001 = hash31(i + vec3(0.0, 0.0, 1.0));
+          float n101 = hash31(i + vec3(1.0, 0.0, 1.0));
+          float n011 = hash31(i + vec3(0.0, 1.0, 1.0));
+          float n111 = hash31(i + vec3(1.0, 1.0, 1.0));
 
-        float x00 = mix(n000, n100, f.x);
-        float x10 = mix(n010, n110, f.x);
-        float x01 = mix(n001, n101, f.x);
-        float x11 = mix(n011, n111, f.x);
+          float x00 = mix(n000, n100, f.x);
+          float x10 = mix(n010, n110, f.x);
+          float x01 = mix(n001, n101, f.x);
+          float x11 = mix(n011, n111, f.x);
 
-        return mix(
+          return mix(
             mix(x00, x10, f.y),
             mix(x01, x11, f.y),
             f.z
-        );
+          );
         }
-    `,
+        `,
       );
 
       shader.fragmentShader = shader.fragmentShader.replace(
@@ -151,62 +153,62 @@ export class SoftBodyBubble {
 
         // Surface angle relative to the camera.
         float facing = abs(dot(
-        normalize(vBubbleNormal),
-        vec3(0.0, 0.0, 1.0)
+          normalize(vBubbleNormal),
+          vec3(0.0, 0.0, 1.0)
         ));
 
         float grazing = 1.0 - facing;
 
         // Slowly varying film thickness.
         float thickness = noise3D(
-        vBubblePosition * 3.0
-        + vec3(
+          vBubblePosition * 3.0
+          + vec3(
             uTime * 0.08,
             uTime * 0.05,
             uTime * 0.03
-        )
+          )
         );
 
         // Approximate thin-film interference.
         float phase = (
-        grazing * 2.5
-        + thickness * 0.8
-        + uTime * 0.08
+          grazing * 2.5
+          + thickness * 0.8
+          + uTime * 0.08
         ) * 6.28318;
 
         vec3 iridescence = 0.5 + 0.5 * cos(
-        phase + vec3(0.0, 2.094, 4.188)
+          phase + vec3(0.0, 2.094, 4.188)
         );
 
         // Keep the rainbow colours soft rather than neon.
         float filmStrength = (
-        0.08 + grazing * 0.32
+          0.08 + grazing * 0.32
         ) * (0.65 + thickness * 0.35);
 
         diffuseColor.rgb = mix(
-        diffuseColor.rgb,
-        iridescence,
-        filmStrength
+          diffuseColor.rgb,
+          iridescence,
+          filmStrength
         );
 
         // Retain the existing glossy edge highlights.
         float fresnel = pow(grazing, 2.0);
 
         diffuseColor.rgb = mix(
-        diffuseColor.rgb,
-        vec3(1.0),
-        fresnel * 0.35
+          diffuseColor.rgb,
+          vec3(1.0),
+          fresnel * 0.35
         );
 
         // Make the centre more transparent than the curved edges.
         float edgeOpacity = smoothstep(0.05, 0.85, grazing);
 
         diffuseColor.a *= mix(
-        0.3,
-        1.0,
-        edgeOpacity
+          0.3,
+          1.0,
+          edgeOpacity
         );
-    `,
+        `,
       );
     };
 
@@ -267,19 +269,62 @@ export class SoftBodyBubble {
   private updateSurfaceWaves(time: number): void {
     const appearance = config.projectBubbles.appearance;
 
-    const positions = this.surfaceMesh.positions;
-
     const amplitude = appearance.waveAmplitude;
     const frequency = appearance.waveFrequency;
     const speed = appearance.waveSpeed;
     const phaseOffset = appearance.wavePhaseOffset;
 
-    for (let i = 0; i < positions.length; i += 3) {
-      const x = positions[i];
-      const y = positions[i + 1];
-      const z = positions[i + 2];
+    const positions = this.surfaceMesh.positions;
+    const restPositions = this.surfaceMesh.restPositions;
+    const neighbours = this.surfaceMesh.neighbours;
 
-      // Combine several travelling waves from different directions.
+    // Smooth the physics deformation without modifying the physics itself.
+    const smoothing = 0.25;
+
+    for (let i = 0; i < neighbours.length; i++) {
+      const offset = i * 3;
+
+      let averageX = 0;
+      let averageY = 0;
+      let averageZ = 0;
+
+      for (const neighbour of neighbours[i]) {
+        const neighbourOffset = neighbour * 3;
+
+        averageX += positions[neighbourOffset] - restPositions[neighbourOffset];
+
+        averageY +=
+          positions[neighbourOffset + 1] - restPositions[neighbourOffset + 1];
+
+        averageZ +=
+          positions[neighbourOffset + 2] - restPositions[neighbourOffset + 2];
+      }
+
+      const inverseCount = 1 / neighbours[i].length;
+
+      const ownX = positions[offset] - restPositions[offset];
+      const ownY = positions[offset + 1] - restPositions[offset + 1];
+      const ownZ = positions[offset + 2] - restPositions[offset + 2];
+
+      this.smoothedPositions[offset] =
+        restPositions[offset] +
+        THREE.MathUtils.lerp(ownX, averageX * inverseCount, smoothing);
+
+      this.smoothedPositions[offset + 1] =
+        restPositions[offset + 1] +
+        THREE.MathUtils.lerp(ownY, averageY * inverseCount, smoothing);
+
+      this.smoothedPositions[offset + 2] =
+        restPositions[offset + 2] +
+        THREE.MathUtils.lerp(ownZ, averageZ * inverseCount, smoothing);
+    }
+
+    // Apply the existing travelling waves to the smoothed shape.
+    for (let i = 0; i < this.smoothedPositions.length; i += 3) {
+      const x = this.smoothedPositions[i];
+      const y = this.smoothedPositions[i + 1];
+      const z = this.smoothedPositions[i + 2];
+
       const waveA = Math.sin((x + y * 0.5) * frequency - time * speed);
 
       const waveB = Math.sin(
@@ -291,12 +336,11 @@ export class SoftBodyBubble {
       );
 
       const wave = (waveA + waveB + waveC) / 3;
-
       const scale = 1 + wave * amplitude;
 
-      this.visualPositions[i] = positions[i] * scale;
-      this.visualPositions[i + 1] = positions[i + 1] * scale;
-      this.visualPositions[i + 2] = positions[i + 2] * scale;
+      this.visualPositions[i] = x * scale;
+      this.visualPositions[i + 1] = y * scale;
+      this.visualPositions[i + 2] = z * scale;
     }
 
     this.positionAttribute.needsUpdate = true;
@@ -309,7 +353,6 @@ export class SoftBodyBubble {
    * Uses the current, potentially deformed vertex positions.
    */
   getSurfaceExtent(worldDirection: THREE.Vector3): number {
-    // Convert the direction into the bubble's local coordinate system.
     const localDirection = worldDirection
       .clone()
       .normalize()
@@ -318,7 +361,6 @@ export class SoftBodyBubble {
     const positions = this.surfaceMesh.positions;
     let maximumExtent = 0;
 
-    // Find the furthest surface vertex in this direction.
     for (let i = 0; i < positions.length; i += 3) {
       const projection =
         positions[i] * localDirection.x +
@@ -328,7 +370,6 @@ export class SoftBodyBubble {
       maximumExtent = Math.max(maximumExtent, projection);
     }
 
-    // Convert local-space distance into world-space distance.
     return maximumExtent * this.mesh.scale.x;
   }
 
@@ -337,7 +378,6 @@ export class SoftBodyBubble {
    * The direction is supplied in world-space X/Y coordinates.
    */
   applyImpact(direction: THREE.Vector2, strength: number): void {
-    // Convert the impact direction into the bubble's local coordinates.
     const localDirection = new THREE.Vector3(
       direction.x,
       direction.y,
@@ -354,7 +394,6 @@ export class SoftBodyBubble {
     const positions = this.surfaceMesh.positions;
     const velocities = this.bubbleState.velocities;
 
-    // Only affect vertices on the side facing the impact.
     for (let i = 0; i < positions.length; i += 3) {
       const normal = new THREE.Vector3(
         positions[i],
@@ -429,7 +468,6 @@ export class SoftBodyBubble {
 
     const frameScale = Math.min(deltaTime, 0.05) * 60;
 
-    // Preserve the existing gentle random movement.
     const movement = config.projectBubbles.movement;
 
     this.velocity.x +=
@@ -442,7 +480,6 @@ export class SoftBodyBubble {
 
     this.mesh.position.addScaledVector(this.velocity, frameScale);
 
-    // Accumulate time so physics runs at a consistent fixed rate.
     this.accumulatedTime += Math.min(deltaTime, 0.05);
 
     while (this.accumulatedTime >= FIXED_TIME_STEP) {
@@ -459,7 +496,6 @@ export class SoftBodyBubble {
 
     const previousPositions = positions.slice();
 
-    // Apply surface tension.
     applySurfaceTension(
       this.surfaceMesh,
       velocities,
@@ -467,16 +503,13 @@ export class SoftBodyBubble {
       FIXED_TIME_STEP,
     );
 
-    // Move the surface vertices.
     for (let i = 0; i < positions.length; i++) {
       positions[i] += velocities[i] * FIXED_TIME_STEP;
     }
 
-    // Reset XPBD corrections before solving.
     resetEdgeConstraintLambdas(this.edgeConstraints);
     resetVolumeConstraintLambda(this.volumeConstraint);
 
-    // Solve elasticity and volume preservation.
     for (let iteration = 0; iteration < SOLVER_ITERATIONS; iteration++) {
       solveEdgeConstraints(
         this.surfaceMesh,
@@ -493,7 +526,6 @@ export class SoftBodyBubble {
       );
     }
 
-    // Recalculate velocities after constraint corrections.
     for (let i = 0; i < velocities.length; i++) {
       velocities[i] =
         ((positions[i] - previousPositions[i]) / FIXED_TIME_STEP) * DAMPING;

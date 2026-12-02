@@ -91,20 +91,11 @@ const projectBubbleMaterial = new THREE.MeshPhysicalMaterial({
   side: THREE.DoubleSide,
 });
 
-const projectBubbleOutlineMaterial = new THREE.MeshPhysicalMaterial({
-  color: 0xffffff,
-  transparent: true,
-  opacity: 0,
-});
-
 // Foreground bubbles use SoftBodyBubble for movement and physics.
 const projectBubbles: SoftBodyBubble[] = [];
 
 for (let index = 0; index < config.projectBubbles.count; index++) {
-  const bubble = new SoftBodyBubble(
-    projectBubbleMaterial,
-    projectBubbleOutlineMaterial,
-  );
+  const bubble = new SoftBodyBubble(projectBubbleMaterial);
 
   projectBubbles.push(bubble);
   scene.add(bubble.mesh);

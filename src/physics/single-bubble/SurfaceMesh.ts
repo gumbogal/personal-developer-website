@@ -9,6 +9,9 @@ export interface SurfaceMesh {
 
   /** Three vertex indices for every surface triangle. */
   triangles: Uint32Array;
+
+  /** Indices of vertices connected to each vertex. */
+  neighbours: number[][];
 }
 
 export function createSurfaceMesh(detail = 2): SurfaceMesh {
@@ -39,6 +42,26 @@ export function createSurfaceMesh(detail = 2): SurfaceMesh {
     triangles.push(vertexIndex);
   }
 
+  const neighbours = Array.from(
+    { length: vertices.length / 3 },
+    () => new Set<number>(),
+  );
+
+  for (let i = 0; i < triangles.length; i += 3) {
+    const a = triangles[i];
+    const b = triangles[i + 1];
+    const c = triangles[i + 2];
+
+    neighbours[a].add(b);
+    neighbours[a].add(c);
+
+    neighbours[b].add(a);
+    neighbours[b].add(c);
+
+    neighbours[c].add(a);
+    neighbours[c].add(b);
+  }
+
   geometry.dispose();
 
   const restPositions = new Float32Array(vertices);
@@ -47,5 +70,6 @@ export function createSurfaceMesh(detail = 2): SurfaceMesh {
     restPositions,
     positions: restPositions.slice(),
     triangles: new Uint32Array(triangles),
+    neighbours: neighbours.map((set) => Array.from(set)),
   };
 }
