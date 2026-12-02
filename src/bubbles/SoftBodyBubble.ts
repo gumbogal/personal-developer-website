@@ -374,53 +374,15 @@ export class SoftBodyBubble {
   }
 
   /**
-   * Pushes the surface inward at the point of impact.
+   * Indents a small patch of the surface at a contact point.
    * The direction is supplied in world-space X/Y coordinates.
    */
-  applyImpact(direction: THREE.Vector2, strength: number): void {
-    const localDirection = new THREE.Vector3(
-      direction.x,
-      direction.y,
-      0,
-    ).normalize();
-
-    localDirection.applyAxisAngle(
-      new THREE.Vector3(0, 0, 1),
-      -this.mesh.rotation.z,
-    );
-
-    const impulse = strength * 12;
-
-    const positions = this.surfaceMesh.positions;
-    const velocities = this.bubbleState.velocities;
-
-    for (let i = 0; i < positions.length; i += 3) {
-      const normal = new THREE.Vector3(
-        positions[i],
-        positions[i + 1],
-        positions[i + 2],
-      ).normalize();
-
-      const alignment = normal.dot(localDirection);
-
-      if (alignment <= 0.35) continue;
-
-      const falloff = (alignment - 0.35) / 0.65;
-
-      velocities[i] -= normal.x * impulse * falloff;
-      velocities[i + 1] -= normal.y * impulse * falloff;
-      velocities[i + 2] -= normal.z * impulse * falloff;
-    }
-  }
-
-  /**
-   * Applies sustained inward pressure while another bubble is in contact.
-   */
-  applyContactPressure(
+  applyContactDeformation(
     direction: THREE.Vector2,
-    strength: number,
-    deltaTime: number,
+    penetration: number,
   ): void {
+    if (penetration <= 0) return;
+
     const localDirection = new THREE.Vector3(
       direction.x,
       direction.y,
@@ -433,26 +395,33 @@ export class SoftBodyBubble {
     );
 
     const positions = this.surfaceMesh.positions;
-    const velocities = this.bubbleState.velocities;
-
-    const pressure = strength * 250 * deltaTime;
+    const indentation = Math.min(
+      penetration * 0.35,
+      this.baseScale * 0.12,
+    ) / this.mesh.scale.x;
 
     for (let i = 0; i < positions.length; i += 3) {
-      const normal = new THREE.Vector3(
-        positions[i],
-        positions[i + 1],
-        positions[i + 2],
-      ).normalize();
+      const x = positions[i];
+      const y = positions[i + 1];
+      const z = positions[i + 2];
+      const length = Math.sqrt(x * x + y * y + z * z);
 
-      const alignment = normal.dot(localDirection);
+      if (length < 1e-8) continue;
 
-      if (alignment <= 0.35) continue;
+      const alignment =
+        (x * localDirection.x +
+          y * localDirection.y +
+          z * localDirection.z) /
+        length;
 
-      const falloff = (alignment - 0.35) / 0.65;
+      if (alignment <= 0.45) continue;
 
-      velocities[i] -= normal.x * pressure * falloff;
-      velocities[i + 1] -= normal.y * pressure * falloff;
-      velocities[i + 2] -= normal.z * pressure * falloff;
+      const falloff = THREE.MathUtils.smoothstep(alignment, 0.45, 1);
+      const correction = indentation * falloff;
+
+      positions[i] -= localDirection.x * correction;
+      positions[i + 1] -= localDirection.y * correction;
+      positions[i + 2] -= localDirection.z * correction;
     }
   }
 

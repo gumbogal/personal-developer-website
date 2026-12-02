@@ -382,9 +382,9 @@ function guideProjectBubblesAwayFromEdges(
   }
 }
 
-// Separate overlapping foreground bubbles and exchange their velocity along
-// the collision direction when they are moving toward one another.
-function resolveProjectBubbleCollisions(deltaTime: number): void {
+// Deform overlapping foreground bubbles and exchange velocity along the
+// collision direction when they are moving toward one another.
+function resolveProjectBubbleCollisions(): void {
   const restitution = 0.05;
 
   for (let firstIndex = 0; firstIndex < projectBubbles.length; firstIndex++) {
@@ -419,17 +419,10 @@ function resolveProjectBubbleCollisions(deltaTime: number): void {
       }
 
       const overlap = minimumDistance - distance;
-      const contactStrength = Math.min(overlap / minimumDistance, 1);
+      const contactDirection = new THREE.Vector2(direction.x, direction.y);
 
-      const impactDirection = new THREE.Vector2(direction.x, direction.y);
-
-      // first.applyContactPressure(impactDirection, contactStrength, deltaTime);
-
-      // second.applyContactPressure(
-      //   impactDirection.clone().negate(),
-      //   contactStrength,
-      //   deltaTime,
-      // );
+      first.applyContactDeformation(contactDirection, overlap);
+      second.applyContactDeformation(contactDirection.clone().negate(), overlap);
 
       const separation = overlap * 0.1;
 
@@ -445,19 +438,6 @@ function resolveProjectBubbleCollisions(deltaTime: number): void {
 
         first.velocity.sub(impulse);
         second.velocity.add(impulse);
-
-        const impactStrength = Math.min(Math.abs(speedAlongCollision) * 20, 1);
-
-        const collisionImpactDirection = new THREE.Vector2(
-          direction.x,
-          direction.y,
-        );
-
-        first.applyImpact(collisionImpactDirection, impactStrength);
-        second.applyImpact(
-          collisionImpactDirection.clone().negate(),
-          impactStrength,
-        );
       }
     }
   }
@@ -771,7 +751,7 @@ function animate(timestamp: number = performance.now()): void {
 
   guideProjectBubblesAwayFromEdges(bounds, deltaTime);
   updateProjectBubbles(deltaTime, timestamp / 1200);
-  resolveProjectBubbleCollisions(deltaTime);
+  resolveProjectBubbleCollisions();
   constrainProjectBubblesToViewport(bounds);
 
   // updateBackgroundBubbles(timestamp / 1000, deltaTime);
